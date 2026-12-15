@@ -5,14 +5,14 @@ import {rarities} from './rarity.mjs'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 const read=f=>readFileSync(f,'utf8').replaceAll('\r','')
 const items=catalog.map(([name,price,tone,game,file],id)=>({name,price,tone,game,file,id,enabled:1,...rarities[id]}))
-const files=['public/math','public/economy','public/operations','public/sky','public/metal','public/check','public/radar','portable']
+const files=['public/math','public/economy','public/operations','public/profile','public/sky','public/metal','public/check','public/radar','portable']
 const flatten=src=>src.replace(/^import .*$/gm,'').replace(/^export /gm,'')
 const modules=files.map(f=>flatten(read(f+'.mjs'))).join('\n')
 const app=flatten(read('public/app.mjs'))
  .replace(/const route=.*\n/,"const route=()=>location.hash.slice(1)||'/radar'\n")
  .replace(/async function request[^]*?(?=function adopt)/,'async function request(path="state",data={}){return local(path,{last:S?.events[0]?.id||0,rev:S?.rules.rev,...data})}\n')
  .replaceAll("href=\"/","href=\"#/").replace('href="${url}"','href="#${url}"')
- .replace(/\}else if\(route\(\)==='\/account'\)[^]*?(?= else if\(route\(\)==='\/rewards'\))/, "}else if(route()==='/admin')demoAdmin()\n")
+ .replace("else if(route()==='/admin')admin()","else if(route()==='/admin')demoAdmin()")
  .replace(/<a class="link" href="#\/account".*?<\/a>/g,'')
  .replaceAll('Админ-панель','Демо-админка').replace('Профиль и админка','Профиль и админка')
  .replace('Пополнить баланс также можно через админ-панель.','Прогресс сохраняется в этом браузере.')
@@ -38,9 +38,9 @@ const app=flatten(read('public/app.mjs'))
 init()
 
 const routeSteps`)
-const header=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#13191e"><title>AIR GRADE · NorthFox</title>`
+const header=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0e1721"><title>AIR GRADE · NorthFox</title>`
 const body='</head><body><header></header><main></main><dialog></dialog><div class="toast" role="status"></div>'
-const css=['style','hangar','grade','mobile']
+const css=['style','hangar','grade','mobile','flightdeck']
 const script=`'use strict';
 ${modules}
 const storage=(()=>{try{localStorage.setItem('portable-probe','1');localStorage.removeItem('portable-probe');return localStorage}catch{const data={};return {getItem:k=>data[k],setItem:(k,v)=>data[k]=v,removeItem:k=>delete data[k]}}})()

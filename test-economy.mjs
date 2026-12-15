@@ -195,6 +195,23 @@ assert.match(get('#model').innerHTML,/24,7/)
 ctx.location.hash='#/'
 runInNewContext('render()',ctx)
 assert.match(get('#grid1').innerHTML,/data:image/)
+ctx.location.hash='#/account'
+runInNewContext('render()',ctx)
+assert.match(get('header').innerHTML,/href="#\/account"/)
+for(const name of ['Самое ценное','Telegram','Steam','Google','Только на сервере'])assert.ok(get('main').innerHTML.includes(name),name)
+await runInNewContext(`(async()=>{
+ adopt((await request('profile',{name:'Pilot',avatar:10})).state)
+ adopt((await request('pin',{id:S.inventory[0].id})).state)
+ render()
+})()`,ctx)
+assert.match(get('main').innerHTML,/На витрине/)
+assert.match(get('main').innerHTML,/Pilot/)
+assert.match(runInNewContext('playerEditor(S,{esc,image,btn})',ctx),/value="10" checked/)
+runInNewContext('profileTab=1;render()',ctx)
+assert.match(get('main').innerHTML,/Итог/)
+assert.doesNotMatch(get('main').innerHTML,/undefined|NaN/)
+runInNewContext('profileTab=2;render();profileTab=0',ctx)
+ctx.location.hash='#/'
 await local('reset')
 ctx.location.hash='#/radar'
 await runInNewContext('init()',ctx)

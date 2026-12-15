@@ -1,3 +1,4 @@
+import {playerView,playerEditor,providerMark,providers} from './profile.mjs'
 import {scenarioFields,baseline,monteCarlo,indicators,activityAt,settledStats} from './operations.mjs'
 import {radarState,tune,radarView,updatePay,radarHelp,scan,calculator,compute} from './radar.mjs'
 import {mint,coin,instrument,spin} from './metal.mjs'
@@ -38,6 +39,7 @@ const games=['Все игры','Rust','Dota 2','Unturned','Telegram']
 const fresh=()=>({game:0,q:'',sort:0,min:'',max:''})
 const filters=[fresh(),fresh()]
 const dialog=$('dialog')
+let profileTab=0,profileGame=0
 let S,selected=[],target=null,extra=0,shop=false,fast=localStorage.quick==='1',busy=false,tab=0,muted=localStorage.silent==='1',toastId,clockDiff=0,audio
 const item=id=>S.items[id]
 const image=(id,lazy=false)=>`<img ${lazy?'loading="lazy" decoding="async"':''} class="pic p${id} g${games.indexOf(item(id).game)}" src="/assets/${item(id).file}" alt="${esc(item(id).name)}">`
@@ -54,9 +56,10 @@ function modal(title,content){
   dialog.showModal()
 }
 async function request(path='state',data={}){
-  const res=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rev:S?.rules.rev,catalogRev:S?.rules.rev,...data})})
+  const res=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({activePlayer:S?.player.id,rev:S?.rules.rev,catalogRev:S?.rules.rev,...data})})
   const j=await res.json()
   if(!res.ok)throw Object.assign(Error(j.error),{status:res.status})
+  if(path==='auth-start')return j
   if(!j.state.items)j.state.items=S.items
   return j
 }
@@ -148,6 +151,7 @@ async function checkRound(button){
 }
 let streamTick
 function renderStream(force=false){
+ if(route()==='/account')return
  const a=S.rules.activity
  if(!a)return
  if(force){
@@ -306,7 +310,7 @@ function head(){
   <nav>${nav.map(([url,i,t])=>`<a class="${route()===url?'active':''}" href="${url}">${icon(i)}${t}</a>`).join('')}</nav>
   <div class="account">${ib('sound',muted?'mute':'sound',muted?'Включить звук':'Выключить звук')}
   ${btn('fund',cost(S.player.balance)+'<b>'+icon('plus',17)+'</b>','balance','aria-label="Баланс и бонусы"')}
-  ${btn('profile',`<span class="avatar">${image(11)}</span><span class="player">${esc(S.player.name)}<small>Демо</small></span>${icon('down',15)}`,'profile','aria-label="Профиль и админка"')}</div>`
+  <a class="profile" href="/account" title="Открыть профиль" aria-label="${S.portable||S.auth?.signedIn?'Открыть профиль':'Войти или открыть гостевой профиль'}" ${route()==='/account'?'aria-current="page"':''}><span class="avatar">${image(S.player.avatar??11)}</span><span class="player">${esc(S.player.name)}<small>${S.portable?'Демо':S.auth?.signedIn?'Профиль':'Войти'}</small></span>${icon('user',16)}</a></div>`
 }
 function render(){
  head()
@@ -317,7 +321,7 @@ function render(){
   $('main').innerHTML=radarView(S,cost,btn,icon,events)
   updatePay(S,cost)
  }else if(route()==='/airdrop'){hangar()}else if(route()==='/account'){
-  $('main').innerHTML=S.player.id===1?`<section class="page"><div class="box login"><h2>Аккаунт NorthFox</h2>${cost(S.player.balance)}<a href="/upgrade" class="primary accountLink">К апгрейду</a>${btn('playerout','Выйти из аккаунта')}</div></section>`:accountForm()
+  $('main').innerHTML=playerView(S,{esc,btn,icon,image,cost,num,tier,gradeClass,events,games},profileTab,profileGame)
  }else if(route()==='/admin')admin()
  else if(route()==='/rewards')rewards()
  else $('main').innerHTML=`<section class="page"><h1>История</h1>${events(S.events)}</section>`
@@ -412,9 +416,6 @@ function rewards(){
  <small>Участников — ${d.total}${d.last?' · Победитель — '+esc(d.last):''}</small></div>`).join('')}</div>
  <p>Участие бесплатное. По окончании таймера сервер выбирает одного из локальных участников и добавляет приз в его инвентарь.</p></section>`
 }
-function accountForm(){
- return '<section class="page"><form data-form="player-login" class="box login"><h2>Вход в аккаунт NorthFox</h2><label>Пароль игрока<input type="password" name="password" autocomplete="current-password" required></label><button class="primary">Войти</button><small>Пароль находится в data/northfox.txt. После входа откроется инвентарь NorthFox.</small></form></section>'
-}
 function admin(){
  const a=S.admin
  if(!a){$('main').innerHTML=`<section class="page"><form class="box login" data-form="login"><h2>Вход в админ-панель</h2><label>Пароль<input required name="password" type="password" autocomplete="current-password"></label><button class="primary">Войти</button><small>Пароль сохранён в data/admin.txt</small></form></section>`;return}
@@ -457,7 +458,7 @@ async function send(path,data={},message='Готово'){
   }catch(error){console.warn('Пропущена анимация',error)}
   dialog.close()
   adopt(state)
-  if(path==='player-login'){location.href='/upgrade';return}
+  if(path==='player-login'||path==='player-logout'){location.href='/account';return}
   if(path==='upgrade'){
    selected=result.win?[result.received]:[]
    extra=0;target=null;shop=false;filters[0]=fresh();filters[1]=fresh();pick()
@@ -519,7 +520,26 @@ document.addEventListener('click',e=>{
   case 'advance':case 'land':if(S.flight)send(a,{flight:S.flight.flight,step:S.flight.step},'');break
   case 'close':dialog.close();break
   case 'sound':muted=!muted;localStorage.silent=muted?'1':'0';head();break
-  case 'profile':modal('Профиль',`<form data-form="name"><label>Имя игрока<input name="name" required minlength="2" maxlength="20" value="${esc(S.player.name)}"></label><button>Сохранить</button></form>${btn('manage',icon('bag')+' Мои предметы')}<a class="link" href="/account">${icon('user')} ${S.player.id===1?'Аккаунт NorthFox':'Войти как NorthFox'}</a><a class="link" href="/admin">${icon('shield')} Админ-панель</a>`);break
+  case 'editplayer':modal('Изменить профиль',playerEditor(S,{esc,image}));break
+  case 'shelf':profileTab=n;render();break
+  case 'piece':{
+    const piece=S.inventory.find(x=>x.id===n)
+    if(!piece)break
+    const x=item(piece.item)
+    modal('Мой предмет',`<div class="outcome${gradeClass(x)}">${image(x.id)}${tier(x)}<h3>${esc(x.name)}</h3>${cost(piece.price)}
+    ${btn('pin-'+n,S.player.pin===n?'Убрать с витрины':'На витрину','primary')}${btn('offer-'+n,'Продать за '+num(piece.price)+' мон.')}</div>`)
+    break
+  }
+  case 'offer':{
+   const piece=S.inventory.find(x=>x.id===n)
+   if(piece)modal('Продать предмет?',`<p>${esc(item(piece.item).name)} · ${num(piece.price)} мон.</p>${btn('sell-'+n,'Продать','primary')}${btn('close','Отмена')}`)
+   break
+  }
+  case 'pin':send('pin',{id:S.player.pin===n?null:n},'Витрина обновлена');break
+  case 'connect':if(S.auth?.available[v]&&!S.auth.linked.includes(v)){
+    modal((S.auth.signedIn?'Привязать ':'Войти через ')+providers[v],`<p>${S.auth.signedIn?'После привязки через этот аккаунт можно будет открыть профиль '+esc(S.player.name)+'. Убедитесь, что выбран ваш аккаунт.':'Если ранее вы уже входили этим способом, откроется ваш прежний профиль. Балансы и предметы разных профилей не суммируются.'}</p>${btn('authorize-'+v,providerMark(v)+'Продолжить','primary')}${btn('close','Отмена')}`)
+   }break
+  case 'authorize':if(S.auth?.available[v])beginLogin(v);break
   case 'fund':modal('Демобаланс',bonuses()+'<p>Монеты доступны только в локальной версии. Пополнить баланс также можно через админ-панель.</p>');break
   case 'help':modal('Как играть?',`<p>Выберите до шести предметов в инвентаре и более дорогую цель. Чтобы использовать только баланс, уберите выбранные скины крестиком и нажмите на сумму рядом с ползунком. Можно купить предметы за демомонеты или добавить монеты ползунком.</p><p>Шанс равен сумме входа, делённой на цену цели и умноженной на ${S.rules.rate}%. Максимум — ${S.rules.cap}%. Кнопки цены подбирают ближайший предмет по множителю, кнопки шанса — по вероятности. Например, 2x при входе 100 означает цель за 200. Проверьте фактический шанс на шкале. При проигрыше вернётся ${S.rules.cashback}% входа. Ранг AIR определяется стартовой ценой, источник редкости указан в подсказке.</p><p>Оранжевый сектор означает выигрыш. Если случайное число от 0 до 100 (не включая 100) меньше шанса, вы получите цель. Входные предметы и добавленные монеты списываются в любом случае.</p><p>В режиме «Быстро» сокращается анимация. Все цены условные.</p>`);break
   case 'fast':fast=!fast;localStorage.quick=fast?'1':'0';board();break
@@ -576,6 +596,7 @@ document.addEventListener('input',e=>{
  if(x.dataset.game!==undefined){filters[x.dataset.game].game=+x.value;grid(+x.dataset.game)}
 })
 document.addEventListener('change',e=>{
+ if(e.target.id==='shelfGame'){profileGame=+e.target.value;render();$('#shelfGame')?.focus();return}
  if(e.target.id==='extra'&&!busy)grid(1)
  if(e.target.name==='cap'&&e.target.validity.valid){
   const field=$('[name=chances]'),cap=+e.target.value
@@ -597,6 +618,7 @@ document.addEventListener('submit',e=>{
  case 'seed':
   if(!/^[\p{L}\p{N}_.-]{1,64}$/u.test(b.client)){$('dialog [role=alert]').textContent='До 64 букв, цифр, точек, дефисов или подчёркиваний';return}
   localStorage[clientKey]=client=b.client;dialog.close();return
+ case 'profile':send('profile',{name:b.name,avatar:+b.avatar},'Профиль обновлён');return
  case 'simulation':simulateMonth(form,b);return
  case 'activity':send('admin/activity',{online:!!b.online,feed:!!b.feed,min:+b.min,max:+b.max,seconds:+b.seconds},'Настройки ленты сохранены');return
  case 'settings':{
@@ -610,6 +632,14 @@ document.addEventListener('submit',e=>{
  default:send(type,b)
  }
 })
+async function beginLogin(provider){
+ if(busy||S.portable)return
+ busy=true
+ try{
+  const {redirect}=await request('auth-start',{player:S.player.id,provider,intent:S.auth.signedIn?'link':'login'})
+  location.assign(redirect)
+ }catch(e){busy=false;dialog.close();toast(e.message)}
+}
 async function init(){
  try{
   adopt((await request()).state)
@@ -619,6 +649,12 @@ async function init(){
   else pick()
   
   render()
+  if(!S.portable&&route()==='/account'&&location.search){
+   const code=new URLSearchParams(location.search).get('auth')
+   const messages={login:'Вход выполнен',linked:'Аккаунт подключён',occupied:'Аккаунт уже связан с другим профилем',failed:'Вход отменён или не подтверждён. Попробуйте ещё раз.'}
+   if(Object.hasOwn(messages,code)&&(!['login','linked'].includes(code)||S.auth?.linked.length))toast(messages[code])
+   history.replaceState(null,'','/account')
+  }
  }catch(e){$('main').textContent='Нет связи с локальным сервером. Обновите страницу.';console.error(e)}
 }
 setInterval(()=>{
@@ -629,7 +665,7 @@ setInterval(()=>{
   if(t.textContent==='00:00:00'){send('state',{},'');break}
  }
 },1000)
-window.addEventListener('pageshow',e=>{if(e.persisted)send('state',{},'')})
+window.addEventListener('pageshow',e=>{if(e.persisted){busy=false;dialog.close();send('state',{},'')}})
 document.addEventListener('visibilitychange',()=>{
  if(!document.hidden&&!busy&&S&&!dialog.open&&['/','/airdrop','/radar'].includes(route())&&!document.activeElement?.matches('input,select'))send('state',{},'')
 })

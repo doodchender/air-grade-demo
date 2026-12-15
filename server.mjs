@@ -1,3 +1,4 @@
+import {publicOrigin,createLogins} from './auth.mjs'
 import {upgradeBonus,checkPayouts,dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
 import {validArray,echo} from './public/economy.mjs'
 import {fairness} from './fair.mjs'
@@ -13,6 +14,9 @@ import { catalog, starter, prizes } from './seed.mjs'
 import { quote } from './public/math.mjs'
 
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
+if(process.env.AIR_TEST!=='1'&&existsSync('.env'))process.loadEnvFile('.env')
+const external=publicOrigin(process.env.AIR_TEST==='1'?'':process.env.AIR_PUBLIC_ORIGIN)
+const logins=createLogins(process.env.AIR_TEST==='1'?{}:process.env)
 const port = Number(process.env.PORT || 4178)
 const dir = process.env.AIR_TEST === '1' ? 'test-data-'+process.pid : 'data'
 mkdirSync(dir,{recursive:true})
@@ -67,6 +71,15 @@ if(!one("SELECT name FROM pragma_table_info('players') WHERE name='rounds'")){
  db.exec(`ALTER TABLE players ADD COLUMN rounds INTEGER NOT NULL DEFAULT 0;
  UPDATE players SET rounds=min(3,(SELECT count(*) FROM events WHERE events.owner=players.id AND kind IN ('win','loss','takeoff','radar')))`)
 }
+db.exec(`CREATE TABLE IF NOT EXISTS identities(
+ provider TEXT NOT NULL, subject TEXT NOT NULL, owner INTEGER NOT NULL REFERENCES players(id),
+ PRIMARY KEY(provider,subject), UNIQUE(owner,provider))`)
+if(!one("SELECT name FROM pragma_table_info('players') WHERE name='avatar'")){
+ db.exec('ALTER TABLE players ADD COLUMN avatar INTEGER NOT NULL DEFAULT 11; ALTER TABLE players ADD COLUMN pin INTEGER')
+}
+db.exec(`CREATE TRIGGER IF NOT EXISTS clear_pin AFTER DELETE ON inventory
+ BEGIN UPDATE players SET pin=NULL WHERE id=OLD.owner AND pin=OLD.id; END`)
+const isAccount=id=>id===1||!!one('SELECT 1 FROM identities WHERE owner=?',id)
 const token=()=>randomBytes(24).toString('hex')
 const rules=()=>{
  const {extras,...row}=one('SELECT * FROM settings')
@@ -118,8 +131,9 @@ function history(where,...params){
 }
 function snapshot(id,admin,now,knownRev) {
   const config=rules()
-  const state={starterValue:starter.reduce((v,i)=>v+one('SELECT price FROM items WHERE id=?',i).price,0),fair:fair.preview(id),tiers,player:one('SELECT id,name,balance,claimed,rounds FROM players WHERE id=?',id),flight:flightService.active(id),rules:config,items:knownRev===config.rev?undefined:all('SELECT * FROM items ORDER BY id').map(x=>({...x,grade:x.rarity||rarities[x.id].grade,source:x.rarity?'Администратор':rarities[x.id].source,game:catalog[x.id][3],file:catalog[x.id][4]})),inventory:inventory(id),events:history('WHERE owner=?',id),draws:draws(id,now),
+  const state={starterValue:starter.reduce((v,i)=>v+one('SELECT price FROM items WHERE id=?',i).price,0),fair:fair.preview(id),tiers,player:one('SELECT id,name,balance,claimed,rounds,avatar,pin FROM players WHERE id=?',id),flight:flightService.active(id),rules:config,items:knownRev===config.rev?undefined:all('SELECT * FROM items ORDER BY id').map(x=>({...x,grade:x.rarity||rarities[x.id].grade,source:x.rarity?'Администратор':rarities[x.id].source,game:catalog[x.id][3],file:catalog[x.id][4]})),inventory:inventory(id),events:history('WHERE owner=?',id),draws:draws(id,now),
     now}
+  state.auth={available:logins.available,linked:all('SELECT provider FROM identities WHERE owner=?',id).map(x=>x.provider),signedIn:isAccount(id)}
   if(admin)state.admin={players:all('SELECT id,name,balance,(SELECT coalesce(max(id),0) FROM events WHERE owner=players.id) last,(SELECT COUNT(*) FROM inventory WHERE owner=players.id) count FROM players ORDER BY id DESC'),events:history(''),codes:all('SELECT code,amount,enabled,max_uses AS maxUses,(SELECT COUNT(*) FROM used WHERE used.code=codes.code) count FROM codes')}
   return state
 }
@@ -138,6 +152,14 @@ function action(path,b,id,now,admin) {
     case '/api/takeoff':case '/api/advance':case '/api/land':
       return flightService.handle(id,path.slice(5),b)
     case '/api/state':break
+    case '/api/profile':
+      check(integer(b.avatar,0,catalog.length-1)&&typeof b.name==='string'&&/^[\p{L}\p{N}_ -]{2,20}$/u.test(b.name.trim()),'Проверьте аватар и имя из 2–20 символов')
+      run('UPDATE players SET name=?,avatar=? WHERE id=?',b.name.trim(),b.avatar,id)
+      break
+    case '/api/pin':
+      check(b.id===null||Number.isSafeInteger(b.id)&&one('SELECT id FROM inventory WHERE owner=? AND id=?',id,b.id),'Предмета уже нет в инвентаре',409)
+      run('UPDATE players SET pin=? WHERE id=?',b.id,id)
+      break
     case '/api/name':
       check(typeof b.name==='string' && /^[\p{L}\p{N}_ -]{2,20}$/u.test(b.name.trim()),'Имя должно содержать от 2 до 20 букв или цифр')
       run('UPDATE players SET name=? WHERE id=?',b.name.trim(),id)
@@ -255,8 +277,47 @@ export async function handleRequest(req,res){
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
   res.setHeader('Cache-Control','no-store')
   try {
-    check(['127.0.0.1:'+port,'localhost:'+port].includes(req.headers.host),'Неверный адрес',403)
+    const origin=external||'http://'+req.headers.host
+    const hosts=external?[new URL(external).host]:['127.0.0.1:'+port,'localhost:'+port]
+    check(hosts.includes(req.headers.host),'Неверный адрес',403)
     const path=req.url.split('?')[0]
+    const cookies=Object.fromEntries((req.headers.cookie||'').split(/;\s*/).map(x=>x.split('=')))
+    const set=(name,value,age)=>res.appendHeader('Set-Cookie',name+'='+value+'; Path=/; SameSite='+(name==='airplayer'?'Lax':'Strict')+'; HttpOnly; Max-Age='+age+(external?'; Secure':''))
+    res.setHeader('Referrer-Policy','no-referrer')
+    const cb=/^\/auth\/(google|telegram|steam)\/callback$/.exec(path)
+    if(cb){
+      let outcome='failed'
+      try{
+        check(req.method==='GET'&&req.url.length<=16384)
+        const params=new URL(req.url,origin).searchParams
+        const {player,provider,subject,intent}=await logins.finish(cb[1],origin,cookies.airplayer,params)
+        // No network calls while the SQLite write lock is held.
+        db.exec('BEGIN IMMEDIATE')
+        check(one('SELECT id FROM players WHERE token=?',cookies.airplayer)?.id===player)
+        const found=one('SELECT owner FROM identities WHERE provider=? AND subject=?',provider,subject)
+        const signedIn=isAccount(player)
+        check(intent===(signedIn?'link':'login'))
+        if(signedIn&&found&&found.owner!==player){
+          outcome='occupied'
+          check(false)
+        }
+        const owner=found?.owner??player
+        if(!found)run('INSERT INTO identities(provider,subject,owner) VALUES (?,?,?)',provider,subject,player)
+        const fresh=token()
+        run('UPDATE players SET token=? WHERE id=?',fresh,owner)
+        db.exec('COMMIT')
+        sessions.delete(cookies.airadmin);set('airadmin','',0)
+        if(!signedIn&&owner===player)set('airguest','',0)
+        if(!signedIn&&owner!==player)set('airguest',cookies.airplayer,31536000)
+        set('airplayer',fresh,2592000)
+        outcome=found?'login':'linked'
+      }catch{
+        if(db.isTransaction)db.exec('ROLLBACK')
+      }
+      res.statusCode=303
+      res.setHeader('Location','/account?auth='+outcome)
+      return res.end()
+    }
     if(!path.startsWith('/api/')){
       const file=['/','/radar','/upgrade','/airdrop','/admin','/rewards','/history','/account'].includes(path)?'/index.html':path
       check(/^\/(assets\/)?[a-z0-9-]+\.(mjs|css|html|png|webp|woff2)$/.test(file)&&existsSync('public'+file),'Нет файла',404)
@@ -265,18 +326,24 @@ export async function handleRequest(req,res){
       return res.end(readFileSync('public'+file))
     }
     res.setHeader('Content-Type','application/json; charset=utf-8')
-    check(req.method==='POST'&&req.headers['content-type']==='application/json' && req.headers.origin==='http://'+req.headers.host,'Доступ запрещён',403)
+    check(req.method==='POST'&&req.headers['content-type']==='application/json' && req.headers.origin===origin,'Доступ запрещён',403)
     let raw=''
     req.setEncoding('utf8')
     for await(const part of req){raw+=part; check(raw.length<8192)}
     let b
     try {b=JSON.parse(raw)}catch{check(false)}
     check(b && typeof b==='object'&&!Array.isArray(b))
-    const cookies=Object.fromEntries((req.headers.cookie||'').split('; ').map(x=>x.split('=')))
-    const set=(name,value,age)=>res.appendHeader('Set-Cookie',name+'='+value+'; Path=/; SameSite=Strict; HttpOnly; Max-Age='+age)
     const now=Date.now()
     for(const [key,session] of sessions)if(session.expiry<=now)sessions.delete(key)
     let admin=!!cookies.airplayer&&sessions.get(cookies.airadmin)?.player===cookies.airplayer
+    if(path==='/api/auth-start'){
+      const id=one('SELECT id FROM players WHERE token=?',cookies.airplayer||'')?.id
+      check(id&&id===b.player&&b.intent===(isAccount(id)?'link':'login'),'Профиль изменился. Обновите страницу.',409)
+      check(typeof b.provider==='string'&&Object.hasOwn(logins.available,b.provider)&&logins.available[b.provider],'Этот способ входа не настроен',400)
+      check(!one('SELECT 1 FROM identities WHERE owner=? AND provider=?',id,b.provider),'Уже подключено',409)
+      const redirect=logins.start(b.provider,origin,id,cookies.airplayer,b.intent)
+      return res.end(JSON.stringify({redirect}))
+    }
     let endpoint=path
     let playerLogin=false
     if(path==='/api/login'||path==='/api/player-login'){
@@ -303,23 +370,24 @@ export async function handleRequest(req,res){
     }
     db.exec('BEGIN IMMEDIATE')
     let id=one('SELECT id FROM players WHERE token=?',cookies.airplayer||'')?.id
-    if(id>1&&cookies.airguest!==cookies.airplayer)set('airguest',cookies.airplayer,31536000)
+    if(id>1&&!isAccount(id)&&cookies.airguest!==cookies.airplayer)set('airguest',cookies.airplayer,31536000)
     if(playerLogin){
+      if(id&&id!==1&&isAccount(id))run('UPDATE players SET token=? WHERE id=?',token(),id)
       sessions.delete(cookies.airadmin);set('airadmin','',0)
       admin=false;id=1
       const fresh=token()
       run('UPDATE players SET token=? WHERE id=1',fresh)
       set('airplayer',fresh,31536000)
     }else if(path==='/api/player-logout'){
-      if(id===1){
-        run('UPDATE players SET token=? WHERE id=1',token())
+      if(id&&isAccount(id)){
+        run('UPDATE players SET token=? WHERE id=?',token(),id)
         id=undefined
       }
       sessions.delete(cookies.airadmin);set('airadmin','',0)
       admin=false;endpoint='/api/state'
     }
     if(!id&&endpoint==='/api/state'){
-      id=one('SELECT id FROM players WHERE token=? AND id>1',cookies.airguest||'')?.id
+      id=one('SELECT id FROM players WHERE token=? AND id>1 AND NOT EXISTS(SELECT 1 FROM identities WHERE owner=players.id)',cookies.airguest||'')?.id
       if(id)set('airplayer',cookies.airguest,31536000)
     }
     if(!id){
@@ -334,6 +402,7 @@ export async function handleRequest(req,res){
       for(const item of starter)add(id,item)
       set('airplayer',key,31536000)
     }
+    if((b.activePlayer!==undefined||['/api/profile','/api/pin'].includes(endpoint))&&endpoint!=='/api/state')check(b.activePlayer===id,'Профиль изменился',409)
     settle(now)
     const result=action(endpoint,b,id,now,admin)
     const state=snapshot(id,admin,now,b.catalogRev)

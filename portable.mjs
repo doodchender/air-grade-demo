@@ -7,7 +7,7 @@ export function demoStore(storage,items,starter){
  const defaults={activity:activityDefaults,cap:80,rate:94,cashback:2,radar:93,rates,weights,...dailyDefaults,rev:1,chances:[10,25,50,75,80],multipliers:[1.5,2,3,5,10]}
  const hex=b=>Array.from(b,v=>v.toString(16).padStart(2,'0')).join('')
  const encode=t=>new TextEncoder().encode(t)
- const create=()=>({player:{id:1,name:'NorthFox',balance:100000,claimed:0,rounds:0},inventory:starter.map((item,id)=>({id:id+1,item,price:items[item].price})),events:[],next:starter.length+1,serial:1,flight:null})
+ const create=()=>({player:{id:1,name:'NorthFox',balance:100000,claimed:0,rounds:0,avatar:11,pin:null},inventory:starter.map((item,id)=>({id:id+1,item,price:items[item].price})),events:[],next:starter.length+1,serial:1,flight:null})
  const check=(ok,msg='Проверьте выбранные значения')=>{if(!ok)throw Error(msg)}
  const fresh=()=>hex(crypto.getRandomValues(new Uint8Array(32)))
  const hash=async t=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',encode(t))))
@@ -65,6 +65,14 @@ export function demoStore(storage,items,starter){
     u.options=options={...options,...patch,rev:options.rev+1}
     record(0,'settings',patch);break
    }
+   case 'profile':{
+    check(Number.isInteger(b.avatar)&&items[b.avatar]&&typeof b.name==='string'&&/^[\p{L}\p{N}_ -]{2,20}$/u.test(b.name.trim()),'Проверьте аватар и имя из 2–20 символов')
+    player.name=b.name.trim();player.avatar=b.avatar;break
+   }
+   case 'pin':{
+    check(b.id===null||u.inventory.some(i=>i.id===b.id),'Этого предмета уже нет')
+    player.pin=b.id;break
+   }
    case 'name':check(b.name.trim().length>=2&&b.name.length<=20);player.name=b.name.trim();break
    case 'daily':{
     check(now-player.claimed>=86400000,'Бонус уже получен')
@@ -117,6 +125,7 @@ export function demoStore(storage,items,starter){
    }
    default:throw Error('Доступно в серверной версии')
   }
+  if(player.pin!=null&&!u.inventory.some(x=>x.id===player.pin))player.pin=null
   const fair={nonce:u.serial,commitment:await hash(u.secret)}
   if(storage.getItem(key)!==before)conflict()
   if(path!=='state'||!before||migrate||older)storage.setItem(key,JSON.stringify(u))

@@ -1,0 +1,157 @@
+/* AIR GRADE · twilight over the pass */
+:root{--bg:#0e1721;--panel:#172634;--line:#304456;--muted:#a2b7c8;--accent:#ffa365;--signal:#76e3ca}
+body{background:radial-gradient(ellipse at 42% 0,#22394d60,transparent 58rem),var(--bg);min-height:100vh}
+header{background:#12202c;border-bottom:1px solid #344858}
+.brand{font-style:italic;transform:none;letter-spacing:-.04em}
+.brand img{filter:brightness(0) saturate(100%) invert(74%) sepia(43%) saturate(1124%) hue-rotate(320deg)}
+nav a{color:#aabed0}
+nav a.active{background:linear-gradient(transparent 50%,#ff984211)}
+nav a.active:after{height:3px}
+.account .balance{background:#0d1924;border-color:#374e62;border-radius:8px;gap:12px}
+.account .balance b{background:#f8a16b}
+.account .profile{gap:9px}
+.profile .avatar,.portrait,.avatars img{background:radial-gradient(circle at 50% 34%,#597c91,#223949 75%);border:1px solid #88a6bb}
+.profile .avatar img.pic{height:100%;width:100%;object-fit:contain}
+.profile .player{font-weight:750}
+.profile .player small{font-weight:550;color:#a8bed1}
+.profile>svg{display:none}
+.streamBar{background:#101d29;border-color:#253b4c}
+.feedEntry{border-color:#2b3e50}
+.streamBar b{color:#e6f4fb}
+.streamBar>a svg{color:#75d7c6}
+.welcome{background:#172d34;border-color:#75dbc0}
+button,.tabs button,.ib,.mult button,.filters button{background-color:#25394b}
+button:not(:disabled):hover,.filters button:hover{border-color:#7893aa}
+button.primary,.primary.accountLink{background:linear-gradient(#ffb17a,#ff9055);box-shadow:inset 0 1px #ffcca4,inset 0 -2px #ce6237;color:#251811;border-radius:7px}
+button.primary:not(:disabled):hover{background:#ffb57d}
+input,select,.filters label,.filters select{background:#0f1c28;border-color:#385065;border-radius:6px}
+.panel,.box,.log,dialog,.receiverPanel,.console,.deck,.ticker{background:var(--panel);border-color:#304456}
+dialog{border-radius:14px;box-shadow:0 22px 100px #040a11a6}
+dialog::backdrop{background:#060d16b8;backdrop-filter:blur(5px)}
+.arena{background:radial-gradient(ellipse at 50% 62%,#274254,#152432 64%,#101c28);border-bottom:1px solid #35495b}
+.arena:before{background:repeating-linear-gradient(115deg,#91c0e408 0 1px,transparent 1px 42px);opacity:1}
+.toolbar button,.flightTitle button{background:#101e2bc9;border:1px solid #314555;color:#bed3e1;border-radius:6px}
+.pod .slotlabel{color:#cedce8;font-weight:650}
+.podPrice .cost,.cost{font-variant-numeric:tabular-nums}
+.panel{border-radius:10px}
+.card{background:radial-gradient(ellipse at 50% 27%,rgba(var(--rgb),.18),transparent 66%),#1d3040;border-color:#354b5c;border-radius:7px}
+.card .art img.pic{filter:drop-shadow(0 6px 6px #05121d77)}
+.card .game{color:#bccedf}
+.card.picked{background-color:#30485a;border-color:rgb(var(--rgb))}
+.console{border-radius:14px;box-shadow:0 18px 54px #040d1526}
+.map{background:linear-gradient(90deg,#88c5d00b 1px,transparent 1px),linear-gradient(#88c5d00b 1px,transparent 1px),radial-gradient(circle at 50% 39%,#174554,#0e202e 70%);background-size:38px 38px,38px 38px,auto}
+.receiverPanel{border-left:1px solid #314658}
+.receivers button,.schemes button{background:#1c3141;border-color:#3a5368}
+.receivers button[aria-pressed=true]{background:#194542;color:#ddfff5;border-color:#76e3ca}
+.schemes button[aria-pressed=true]{background:#4b3329;border-color:#f59b66;color:#ffd2af}
+.oddsRows>div,.entry{border-color:#314658}
+.bearing h1,.flight h1,.page>h1{font:900 clamp(24px,2.4vw,36px)/1.12 Bender,Mont,sans-serif;letter-spacing:-.3px}
+.entry{background:transparent}
+footer{color:#a3b8c8}
+.passport{max-width:1410px;padding:24px var(--pad) 44px;margin:auto}
+.passCover{display:flex;position:relative;isolation:isolate;align-items:center;justify-content:space-between;overflow:hidden;padding:32px clamp(22px,3vw,54px);min-height:240px;border-radius:16px 16px 0 0;background:#163246;border:1px solid #436077;border-bottom:0}
+.skyline{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+@media(prefers-reduced-motion:no-preference){
+ .flyby{animation:land 1.4s cubic-bezier(.15,.7,.25,1) both}
+ @keyframes land{from{translate:-175px 39px;opacity:0}to{translate:0;opacity:1}}
+}
+.identity{display:flex;align-items:center;gap:clamp(16px,2vw,32px);max-width:56%;min-width:0}
+.identity>div{min-width:0}
+.identity small,.trophy small{display:block;color:#ceedfa;letter-spacing:.07em;text-transform:uppercase;font:700 11px/1.5 Mont,sans-serif}
+.identity h1{font:900 clamp(32px,3.8vw,60px)/1.05 Bender,Mont,sans-serif;letter-spacing:-.035em;color:#fff;overflow-wrap:anywhere;margin:7px 0 18px;text-shadow:0 2px 6px #0f233e55}
+.portrait{flex:none;padding:7px;width:clamp(100px,10vw,148px);aspect-ratio:1;border:3px solid #e6f3f6;box-shadow:0 0 0 6px #14293870,0 10px 24px #081e3266;overflow:hidden;border-radius:50%}
+.portrait img.pic,.trophy img.pic,.avatars img.pic{object-fit:contain;mask-image:none;transform:none;max-width:100%;max-height:100%;height:100%;width:100%}
+.portrait img.pic{border-radius:50%}
+.editPlayer{border:1px solid #8da6b6aa;background:#112437b8;color:#e3f0fa;font-size:12px;padding:9px 14px}
+.trophy{max-width:34%;display:flex;align-items:center;text-align:left;background:#102433c9;border:1px solid #afcfdf44;border-bottom:2px solid rgb(var(--rgb));border-radius:12px;gap:15px;padding:14px 20px 14px 12px;backdrop-filter:blur(9px)}
+.trophy img.pic{height:100px;width:108px;filter:drop-shadow(0 9px 9px #060f19aa);flex:none}
+.trophy b{display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;font-size:16px;color:#fff;margin:6px 0 11px}
+.trophy small{color:rgb(var(--rgb));font:900 13px Bender,Mont}
+.passStrip{display:flex;align-items:center;gap:clamp(14px,4vw,65px);padding:16px clamp(22px,3vw,54px);border:1px solid var(--line);border-radius:0 0 14px 14px;background:#1a2e3e}
+.passStrip>div{display:grid;gap:5px;font-weight:550;font-size:12px;color:#afc5d4}
+.passStrip .cost,.passStrip strong{color:#f3f7fa;font-size:17px;line-height:24px}
+.passStrip a{margin-left:auto;color:#ffb883}
+.passLayout{display:grid;grid-template-columns:minmax(0,1fr) clamp(285px,25vw,365px);gap:clamp(18px,2vw,35px);margin-top:24px;align-items:start}
+.locker,.connections{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);align-content:start}
+.locker{gap:14px}
+.passTabs{display:flex;gap:24px;border-bottom:1px solid #344859}
+.passTabs button{background:transparent;color:var(--muted);padding:12px 0 15px;border-bottom:3px solid transparent;border-radius:0}
+.passTabs .chosen{color:#fff;border-bottom-color:var(--accent)}
+.collectionTools{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.collectionTools select{padding:9px 12px;font-size:12px}
+.shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));gap:10px}
+.shelf .card{min-width:0;width:100%}
+.connections{border:1px solid #354d5e;border-radius:12px;padding:22px;gap:10px;background:#172735}
+.connections p,.locker p{font-size:13px;font-weight:500;line-height:1.55}
+.connections p{margin-bottom:6px}
+.connections form,.connections label,.playerForm label{display:grid;gap:8px;margin-top:8px}
+.provider{justify-content:start;padding:12px;color:#f7fbff;font-weight:700;border-radius:7px;border:1px solid #436179;background:#223b50}
+.provider span{margin-left:auto;font-size:11px;color:#c3dfef;text-align:right}
+.provider:disabled{opacity:1;color:#c0d0dc;background:#1b2c3a;border-color:#304557}
+.provider:disabled span{color:#a7bac9}
+.provider:disabled svg{opacity:.82}
+.passAdmin,.connections summary,.leaveAccount{font-size:13px;cursor:pointer}
+.passAdmin{margin-top:6px;border-top:1px solid var(--line);padding:15px 0 0;color:#b1ccdf}
+.modeLine{display:grid;grid-template-columns:auto 1fr 1fr 1fr;align-items:center;gap:14px;border-bottom:1px solid var(--line);padding:14px 0}
+.modeLine small,.modeLine strong{display:block;margin-top:6px}
+.modeLine>span{display:grid;gap:4px;color:#afc3d6;font-size:12px}
+.modeLine .cost{color:white}
+.playerForm fieldset{margin:0;padding:0;border:none;min-width:0}
+.avatars{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.avatars label{position:relative;cursor:pointer;min-width:0;aspect-ratio:1}
+.avatars input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.avatars img.pic{border-radius:8px;min-height:0;padding:4px}
+.avatars input:checked+img{border:2px solid var(--accent);background:#4b382d}
+.avatars input:focus-visible+img{outline:2px solid #fff}
+@media(min-width:821px) and (max-width:1090px){
+ header{padding:0 12px}.brand{margin-right:12px}
+ nav{gap:3px}nav a{font-size:12px;padding:0 5px}
+ .account{gap:5px}.balance .cost{font-size:13px}
+ .trophy{max-width:39%}.trophy img.pic{width:80px;height:80px}
+}
+@media(max-width:820px){
+ nav{background:#132431;border-color:#344b5b}
+ .account .balance{gap:6px}.account .profile{gap:0}
+ .passport{padding:12px 12px 28px}.passCover{padding:20px;align-items:stretch;gap:20px;flex-direction:column;min-height:0}
+ .identity{width:100%;max-width:none;gap:16px}.identity h1{font-size:32px;margin:6px 0 12px}.identity small{font-size:10px}
+ .identity>div{text-shadow:0 2px 7px #000}.portrait{width:85px}
+ .trophy{max-width:none;width:100%;justify-content:start;padding:7px 10px;gap:12px}
+ .trophy img.pic{width:64px;height:58px}.trophy>span{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;gap:3px 9px;width:100%;min-width:0}
+ .trophy small{grid-column:1/-1;font-size:11px}.trophy b{font-size:13px;margin:0}.trophy .cost{font-size:12px}
+ .passStrip{padding:13px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+ .passStrip>div{font-size:11px}.passStrip .cost,.passStrip strong{font-size:clamp(11px,3.2vw,14px)}
+ .passStrip a{display:none}
+ .passLayout{grid-template-columns:minmax(0,1fr);margin-top:15px;gap:16px}
+ .connections{grid-row:1;padding:15px;gap:8px}
+ .connections p{margin:0;font-size:12px}
+ .connections h2,.collectionTools h2{font-size:17px}
+ .provider{padding:9px 12px}
+ .passTabs{gap:16px}.passTabs button{font-size:12px}
+ .shelf{grid-template-columns:repeat(auto-fill,minmax(127px,1fr));gap:7px}
+ .modeLine{font-size:12px;gap:8px;grid-template-columns:minmax(0,1fr) auto auto}
+ .modeLine>svg{display:none}
+ .receiverPanel{border-left:0;border-top:1px solid var(--line)}
+}
+@media(max-width:450px){
+ .skyline{width:145%;left:-35%}
+ .passCover{padding:16px}.identity h1{font-size:27px}
+ .passStrip{grid-template-columns:1fr 1fr auto;gap:7px;padding:11px 9px}
+ .passStrip .cost{white-space:normal;overflow-wrap:anywhere;line-height:1.3}
+ .passTabs{justify-content:space-between;gap:5px}
+ .passTabs button{font-size:11px}
+ .account .balance{gap:4px}.brand{margin-right:4px}
+ .avatars{gap:4px}
+}
+.profile[aria-current=page] .avatar{outline:2px solid var(--accent);outline-offset:3px}
+.trophy>span{min-width:0}
+.trophy .cost{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.modeLine .gain{color:var(--signal)}
+.modeLine .low{color:#ff998b}
+.avatars label{grid-template-rows:minmax(0,1fr)}
+.avatars input{margin:0;width:100%;height:100%}
+.passport .entry>div{min-width:0;overflow-wrap:anywhere}
+@media(max-width:450px){
+ .editPlayer{font-size:11px;padding:9px}
+ .connections .provider{min-height:44px}
+ .passport .entry{column-gap:7px}
+}
