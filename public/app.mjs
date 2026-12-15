@@ -1,0 +1,544 @@
+import {radarState,tune,radarView,updatePay,radarHelp,scan,calculator,compute} from './radar.mjs'
+import {mint,coin,instrument,spin} from './metal.mjs'
+import {sky} from './sky.mjs'
+import {verify} from './check.mjs'
+import { quote,cargo,risk,proofText,message,refund } from './math.mjs'
+const $=q=>document.querySelector(q)
+const paths={
+ shuffle:'M3 6h3c6 0 6 12 12 12h3m-3-3 3 3-3 3M3 18h3q2 0 4-4m4-6q2-2 4-2h3m-3-3 3 3-3 3',
+ plane:'M2 10l8-1 1-6q1-2 2 0l1 6 8 1v3l-8 1-1 5 3 2v1H8v-1l3-2-1-5-8-1z',
+ up:'M4 13l8-6 8 6M4 20l8-6 8 6',gift:'M3 9h18v4H3zM5 13v8h14v-8M12 9v12M12 9c-10 0-7-8-3-6q2 1 3 6c10 0 7-8 3-6q-2 1-3 6',
+ history:'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2',
+ bag:'M4 9q0-5 8-5t8 5v12H4zM9 4V2h6v2M8 21v-8h8v8M9 9h6',
+ shop:'M2 4h3l3 12h11l3-9H6M10 20a1 1 0 1 1-2 0 1 1 0 1 1 2 0m10 0a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+ help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 .4-1 2M12 17h.01',
+ sound:'M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q7 7 0 14',
+ mute:'M3 9h4l5-5v16l-5-5H3zM16 10l5 5m0-5-5 5',
+ plus:'M5 12h14M12 5v14',down:'M6 9l6 6 6-6',x:'M6 6l12 12M6 18 18 6',
+ bolt:'M14 2 4 14h7l-1 8 10-13h-7z',
+ target:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 1v4m0 14v4M1 12h4m14 0h4',
+ search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
+ sort:'M7 3v18l-4-4M7 21l4-4M17 21V3l-4 4M17 3l4 4',
+ check:'M4 12l5 5L20 6',
+ feed:'M9 6q-7 6 0 12M15 6q7 6 0 12M6 3q-10 9 0 18M18 3q10 9 0 18M13.5 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0',
+ shield:'M12 2 3 6v5q1 8 9 11 8-3 9-11V6zM8 12l3 3 5-6',user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7',
+ wallet:'M20 8H5a2 2 0 0 1 0-4h13v4M3 6v12q0 2 2 2h15V8M21 12h-6v4h6z',
+ filter:'M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0'
+}
+const icon=(key,n=20)=>`<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[key]}"/></svg>`
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const num=v=>v.toLocaleString('ru-RU')
+document.body.insertAdjacentHTML('afterbegin',mint)
+const cost=v=>`<span class="cost${Math.abs(v)>=1000000?' long':''}">${coin}${num(v)}</span>`
+const pct=v=>num(v/100)+'%'
+const btn=(a,t,c='',extra='')=>`<button data-a="${a}" class="${c}" ${extra}>${t}</button>`
+const ib=(a,i,t)=>btn(a,icon(i,18),'ib',`aria-label="${t}" title="${t}"`)
+const games=['Все игры','Rust','Dota 2','Unturned','Telegram']
+const fresh=()=>({game:0,q:'',sort:0,min:'',max:''})
+const filters=[fresh(),fresh()]
+const dialog=$('dialog')
+let S,selected=[],target=null,extra=0,shop=false,fast=localStorage.quick==='1',busy=false,tab=0,muted=localStorage.silent==='1',toastId,clockDiff=0,audio
+const item=id=>S.items[id]
+const image=(id,lazy=false)=>`<img ${lazy?'loading="lazy" decoding="async"':''} class="pic p${id} g${games.indexOf(item(id).game)}" src="/assets/${item(id).file}" alt="${esc(item(id).name)}">`
+const route=()=>location.pathname==='/upgrade'?'/':location.pathname
+const inputs=()=>S.inventory.filter(x=>selected.includes(x.id))
+const base=()=>inputs().reduce((n,x)=>n+x.price,0)
+const available=()=>S.items.filter(x=>x.enabled)
+function toast(t){
+  $('.toast').textContent=t;$('.toast').classList.add('show')
+  clearTimeout(toastId);toastId=setTimeout(()=>$('.toast').classList.remove('show'),3500)
+}
+function modal(title,content){
+  dialog.innerHTML=`<div class="row"><h2>${title}</h2>${ib('close','x','Закрыть')}</div>${content}<p role="alert"></p>`
+  dialog.showModal()
+}
+async function request(path='state',data={}){
+  const res=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rev:S?.rules.rev,catalogRev:S?.rules.rev,...data})})
+  const j=await res.json()
+  if(!res.ok)throw Object.assign(Error(j.error),{status:res.status})
+  if(!j.state.items)j.state.items=S.items
+  return j
+}
+function adopt(state){
+  if(!order.length)order=shuffle(state.items.map(x=>x.id))
+ if(!state.rules.radar){state.oldVersion=true;state.rules.radar=93}
+ S=state;clockDiff=S.now-Date.now()
+  selected=inputs().map(x=>x.id)
+  if(!item(target)?.enabled)target=null
+  limit()
+}
+function limit(){
+  const max=target===null?S.player.balance:Math.min(S.player.balance,Math.max(0,quote(base(),item(target).price,S.rules).maxStake-base()))
+  extra=Math.max(0,Math.min(extra,max))
+  return max
+}
+const clientKey='air-client'
+let client=localStorage[clientKey]||crypto.randomUUID()
+const mult=n=>num(Number(n.toFixed(2)))+'x'
+const tier=x=>'<span class="tier">'+(x.source.startsWith('Ранг')?'AIR · ':'')+x.grade+'</span>'
+const gradeClass=x=>' t'+x.grade+(x.game==='Unturned'?' ut':'')
+const shuffle=rows=>{
+ for(let i=rows.length-1;i>0;i--){
+  const j=Math.floor(Math.random()*(i+1))
+  ;[rows[i],rows[j]]=[rows[j],rows[i]]
+ }
+ return rows
+}
+let order=[]
+function pick(value=2,byChance=false,random=false){
+ const sum=base()+extra
+ if(!sum)return
+ const pool=available().filter(x=>quote(sum,x.price,S.rules).valid)
+ const score=x=>Math.abs(byChance?quote(sum,x.price,S.rules).odds-100*value:x.price-sum*value)
+ const candidates=pool.filter(x=>filters[1].game===0||x.game===games[filters[1].game])
+ const list=candidates.length?candidates:pool
+ const best=random?shuffle(list.filter(x=>x.id!==target))[0]:list.sort((a,b)=>score(a)-score(b)||a.price-b.price)[0]
+ if(!best&&random)return toast('Другой доступной цели нет')
+ target=best?.id??null
+ if(!best)toast('Для такой суммы нет подходящей цели')
+}
+const scenery=commitment=>parseInt(commitment.slice(0,6),16)%9817
+function roundInfo(){
+ modal('Проверка раунда',`<p>Раунд №${S.fair.nonce}. Сохраните хеш до старта. После игры секрет откроется в истории, и браузер сможет повторить расчёт.</p>
+ <code>${S.fair.commitment}</code>
+ <form data-form="seed"><label>Ваше значение<input name="client" value="${esc(client)}" required maxlength="64"></label><div class="row"><button type="button" data-a="newseed">Случайное</button><button class="primary">Применить</button></div></form>
+ <p>Если оставить автоматический выбор, каждую попытку браузер создаёт новое значение. Вручную заданное значение сохраняется на этом устройстве.</p>${btn('autoseed','Вернуть автоматический выбор')}`)
+}
+function receipt(d,owner=S.player.id){
+ const p=d.proof
+ if(!p)return ''
+ const details=encodeURIComponent(JSON.stringify({...d,owner}))
+ return `<details class="proof"><summary>Проверить раунд №${p.nonce}</summary>
+ <p>Хеш до старта</p><code>${p.commitment}</code>
+ <p>Секрет сервера</p><code>${p.secret}</code>
+ <p>Сообщение HMAC-SHA256</p><code>${esc(message(p.mode,p.client,p.nonce,0))}</code>
+ <p>${p.mode==='radar'?'Сектор '+(p.ticket+1)+' · Направления '+d.centers.map(i=>i+1).join(' / ')+' · Вход '+d.stake+' · Коэффициент '+d.radar+'% · Выплата '+d.payout:p.mode==='flight'?'Веса '+d.weights.join(' / ')+' · Выпал номер '+p.ticket+' · Точка отказа '+d.stop:'Выпало '+d.roll+' из 0–9999 · Для победы нужно меньше '+d.odds+'. Коэффициент '+d.rate+'% · Предел '+d.cap+'% · Кешбэк '+d.percent+'%'} </p>
+ ${btn('checkround','Пересчитать в браузере','','data-proof="'+details+'"')}</details>`
+}
+function terms(d){
+ const {nonce,client,mode,commitment}=d.proof
+ const config=mode==='radar'?[d.centers,d.radar]:mode==='flight'?[d.rates,d.weights]:[d.item,d.price,d.cap,d.rate,d.percent]
+ return JSON.stringify([nonce,client,mode,commitment,d.stake,...config])
+}
+async function checkRound(button){
+ try{
+  const d=JSON.parse(decodeURIComponent(button.dataset.proof))
+  const prior=localStorage['air-proof-'+d.owner+'-'+d.proof.nonce]
+  const valid=await verify(d)&&(!prior||prior===terms(d))
+  button.textContent=valid?(prior?'Хеш и результат совпадают':'Расчёт совпадает · Хеш не сохранён'):'Данные не совпадают'
+ }catch{button.textContent='Ошибка проверки'}
+}
+function settingsForm(){
+ const s=S.rules
+ const field=(title,key,value,min,max,step=1)=>`<label>${title}<input type="number" name="${key}" ${key==="radar"&&S.oldVersion?"disabled":""} value="${value}" min="${min}" max="${max}" step="${step}" required></label>`
+ return `<form class="box tuning" data-form="settings">
+ <h2>Апгрейд</h2><div class="fields">
+ ${field('Макс. шанс, %','cap',s.cap,1,95)}${field('Коэффициент, %','rate',s.rate,50,100)}${field('Кешбэк при проигрыше, %','cashback',s.cashback,0,100)}${field('Ежедневный бонус','daily',s.daily,1,100000)}</div>
+ <div class="fields"><label>Быстрые шансы, %<input required name="chances" value="${s.chances.join(' ')}"></label><label>Множители цены<input required name="multipliers" value="${s.multipliers.map(num).join(' ')}"></label></div>
+ <p>До пяти значений в строке, через пробел по возрастанию. Шансы не выше лимита. Коэффициент должен быть больше лимита. Кешбэк округляется вниз до целой монеты.</p>
+ <h2>Пеленг</h2><div class="fields">${field(S.oldVersion?'Коэффициент в демо, %':'Коэффициент выплаты, %','radar',s.radar,76,100)}</div>
+ <h2>Аирдроп</h2><h3>Множители выплаты</h3>
+ <div class="fields">${s.rates.slice(1).map((r,i)=>field('Участок '+(i+1),'r'+i,r/100,.01,100,.01)).join('')}</div>
+ <h3>Веса исходов</h3><div class="fields">${s.weights.map((w,i)=>field(i===3?'Доставка':'Отказ на '+(5+i)+'-м','w'+i,w,1,1000)).join('')}</div>
+ <p>Вероятность исхода равна его весу, делённому на сумму весов. При равных весах каждый исход имеет шанс 25%. Первые 4 участка безопасны. Изменения действуют со следующего рейса.</p>
+ <output id="forecast"></output><button class="primary">Сохранить настройки</button></form>`
+}
+function forecast(){
+ const out=$('#forecast')
+ if(!out)return
+ const b=new FormData(out.closest('form')),w=[0,1,2,3].map(i=>+b.get('w'+i))
+ out.textContent='Риск при переходе на участок '+[4,5,6].map(i=>(i+1)+' — '+num(risk(i,w)||0)+'%').join('   ·   ')
+}
+
+
+function head(){
+  const nav=[['/','up','Апгрейд'],['/airdrop','plane','Аирдроп'],[S.oldVersion?'/mobile.html#/radar':'/radar','target','Пеленг'],['/rewards','gift','Награды'],['/history','history','История']]
+  $('header').innerHTML=`<a class="brand" href="/"><img src="/assets/air.png" alt="">AIR<span>GRADE</span></a>
+  <nav>${nav.map(([url,i,t])=>`<a class="${route()===url?'active':''}" href="${url}">${icon(i)}${t}</a>`).join('')}</nav>
+  <div class="account">${ib('sound',muted?'mute':'sound',muted?'Включить звук':'Выключить звук')}
+  ${btn('fund',cost(S.player.balance)+'<b>'+icon('plus',17)+'</b>','balance','aria-label="Баланс и бонусы"')}
+  ${btn('profile',`<span class="avatar">${image(11)}</span><span class="player">${esc(S.player.name)}<small>Демо</small></span>${icon('down',15)}`,'profile','aria-label="Профиль и админка"')}</div>`
+}
+function render(){
+ head()
+ if(route()==='/'){
+  $('main').innerHTML='<section class="arena"></section><div class="jump"><button data-a="choose">Инвентарь ↓</button><button data-a="aim">Цели ↓</button></div><div class="panels"><div class="panel" id="left"></div><div class="panel" id="right"></div></div>'
+  board();panel(0);panel(1)
+ }else if(route()==='/radar'){
+  $('main').innerHTML=radarView(S,cost,btn,icon,events)
+  updatePay(S,cost)
+ }else if(route()==='/airdrop'){hangar()}else if(route()==='/account'){
+  $('main').innerHTML=S.player.id===1?`<section class="page"><div class="box login"><h2>Аккаунт NorthFox</h2>${cost(S.player.balance)}<a href="/upgrade" class="primary accountLink">К апгрейду</a>${btn('playerout','Выйти из аккаунта')}</div></section>`:accountForm()
+ }else if(route()==='/admin')admin()
+ else if(route()==='/rewards')rewards()
+ else $('main').innerHTML=`<section class="page"><h1>История</h1>${events(S.events)}</section>`
+ $('main').insertAdjacentHTML('beforeend',`<footer><span>AIR GRADE · Демо · Без вывода предметов</span><a href="/admin">${icon('shield',16)}Админ-панель</a></footer>`)
+}
+function podium(ids,left){
+ if(left&&!ids.length)return `<div class="pod blue"><div class="slotlabel">С баланса</div><div class="exhibit cash">${coin}</div><strong id="cashsum">${cost(extra)}</strong>${btn('choose','Выбрать скины','plain')}</div>`
+ const x=item(ids[0])
+ return `<div class="pod ${x?gradeClass(x):''}">
+ <div class="slotlabel">${left?(ids.length>1?'Выбрано · '+ids.length:'Ваш предмет'):'Цель апгрейда'}${x?ib(left?'clear':'untarget','x','Убрать выбор'):''}</div>
+ <div class="exhibit ${ids.length>1?'many':''}">${x?ids.map(image).join(''):btn(left?'choose':'aim',icon('plus',34),'empty','aria-label="К выбору"')}</div>
+ <strong title="${esc(x?.name||'')}">${!x?'Выберите предмет':ids.length>1?'Выбрано — '+ids.length:esc(x.name)}</strong>
+ ${x?'<div class="podPrice">'+(ids.length===1?tier(x):'')+cost(left?base():x.price)+'</div>':'<small>В списке ниже</small>'}</div>`
+}
+function board(){
+ const max=limit(),price=item(target)?.price||0
+ $('.arena').innerHTML=`<div class="toolbar">${btn('help',icon('help',17)+'Как играть?')}${btn('fair',icon('shield',16)+' Раунд №'+S.fair.nonce)}${btn('fast',icon('bolt',16)+'Быстро <i></i>',fast?'on':'','aria-pressed="'+fast+'"')}</div>
+ <div class="stage">
+ ${podium(inputs().map(x=>x.item),true)}
+ ${instrument(quote(base()+extra,price,S.rules).odds)}
+ ${podium(target===null?[]:[target],false)}
+ <div class="boost"><label for="extra">${base()?'Добавить с баланса':'Сумма апгрейда'} <button id="added" data-a="amount" title="Ввести сумму"></button></label><input id="extra" type="range" min="0" max="${max}" value="${extra}" ${!max?'disabled':''}></div>
+ ${btn('roll',icon('up',24)+'Апгрейд','primary roll')}
+ <div class="mult"><div><span>Цена</span>${S.rules.multipliers.map(n=>btn('multi-'+n,mult(n))).join('')}</div>
+ <div><span>Шанс</span>${S.rules.chances.map(n=>btn('chance-'+n,n+'%')).join('')}</div></div></div><div id="hint" data-cap="Максимальный шанс ${S.rules.cap}%"></div>`
+ update()
+}
+function update(){
+ const price=item(target)?.price||0,stake=base()+extra
+ const q=quote(stake,price,S.rules), valid=q.valid, odds=valid?q.odds:0
+ $('#arc').setAttribute('stroke-dasharray',odds+' 10000')
+ $('#percent').textContent=!valid&&stake&&price?'—':pct(odds)
+ $('#factor').textContent=valid?mult(price/stake):'—'
+ $('#factor').title=valid?num(stake)+' → '+num(price):''
+ $('#added').innerHTML=cost(extra)
+ $('#extra').style.setProperty('--pos',extra/Math.max(1,+$('#extra').max)*100+'%')
+ $('.roll').disabled=!valid||busy
+ if($('#cashsum'))$('#cashsum').innerHTML=cost(extra)
+ document.querySelectorAll('.mult button').forEach(el=>el.disabled=!stake)
+ $('#hint').textContent=!stake?'Выберите скины или укажите сумму с баланса':!price?'Выберите цель апгрейда':!valid?'Выберите цель дороже или уберите часть предметов':odds===100*S.rules.cap?'Достигнут максимальный шанс '+S.rules.cap+'%':('Кешбэк при неудаче · '+num(refund(stake,S.rules.cashback))+' мон.')
+}
+
+function panel(k){
+ const f=filters[k]
+ $(k?'#right':'#left').innerHTML=`<div class="phead">${k?'<h3>'+icon('target')+'Цель апгрейда</h3>':btn('inventory',icon('bag',19)+'Инвентарь <small>'+S.inventory.length+'</small>',!shop?'active':'')+btn('shop',icon('shop',19)+'Магазин',shop?'active':'')}
+ <div class="tools">${k?ib('random','shuffle','Случайная цель'):shop?ib('shuffle','shuffle','Перемешать') : ''}${ib('sort-'+k,'sort',['Сортировать по возрастанию цены','Сортировать по убыванию цены','Исходный порядок'][f.sort])}</div></div>
+ <div class="filters">
+ <label>${icon('search',16)}<input type="search" data-k="${k}" placeholder="Поиск" aria-label="Поиск ${k?'цели':'предмета'}" value="${esc(f.q)}"></label>
+ <select aria-label="Категория" data-game="${k}">${games.map((g,i)=>`<option value="${i}" ${i===f.game?'selected':''}>${g}</option>`).join('')}</select>
+ ${btn('price-'+k,icon('filter',16)+(f.min||f.max?'Цена ✓':'Цена')+(f.sort?f.sort===1?' ↑':' ↓':''))}</div>
+ <div class="grid" id="grid${k}"></div>`
+ grid(k)
+}
+function grid(k){
+ const f=filters[k],inv=!k&&!shop,stake=base()+extra
+ const rows=(inv?S.inventory.map(i=>({...item(i.item),key:i.id})):available().map(x=>({...x,key:x.id}))).filter(x=>(!f.game||x.game===games[f.game])&&x.name.toLowerCase().includes(f.q.toLowerCase().trim())&&x.price>=Number(f.min)&&(!f.max||x.price<=Number(f.max)))
+ if(f.sort)rows.sort((a,b)=>(a.price-b.price)*(f.sort===1?1:-1))
+ else if(!inv){
+  const rank=x=>x.id===target&&k?-1:order.indexOf(x.id)
+  rows.sort((a,b)=>(k?Number(quote(stake,b.price,S.rules).valid)-Number(quote(stake,a.price,S.rules).valid):0)||rank(a)-rank(b))
+ }
+ const root=$('#grid'+k),oldTop=root.scrollTop
+ root.innerHTML=rows.map((x,index)=>{
+  const active=inv?selected.includes(x.key):k&&x.id===target
+  return btn((inv?'select-':k?'target-':'buy-')+x.key,`<div class="art">${image(x.id,index>11)}</div><span class="game">${x.game}</span>${tier(x)}<span class="iname">${esc(x.grade==="Mythical"?x.name.replace(/^Mythical /,""):x.name)}</span>${cost(x.price)}${active?'<b>'+icon('check',14)+'</b>':''}`,'card'+gradeClass(x)+(active?' picked':''),`title="${esc(x.name)} · ${x.game} · ${x.grade} · ${x.source}" aria-pressed="${!!active}"`)
+ }).join('')||`<div class="nothing">${inv&&!S.inventory.length?'Инвентарь пуст':'Ничего не найдено'} ${inv&&!S.inventory.length?btn('shop','В магазин'):btn('reset-'+k,'Сбросить фильтры')}</div>`
+ root.scrollTop=oldTop
+}
+const labels={radar:'Пеленг',takeoff:'Аирдроп · Взлёт',crash:'Аирдроп · Груз потерян',delivery:'Аирдроп · Доставлено',buy:'Покупка',sell:'Продажа',win:'Успех',loss:'Неудача',daily:'Бонус',prize:'Розыгрыш',balance:'Баланс',code:'Промокод',grant:'Выдача',edit:'Каталог',settings:'Настройки'}
+function events(list,all=false){
+ return `<div class="log">${list.map(e=>{
+ const d=e.details,x=item(d.item)
+ return `<div class="entry"><div>${x?image(x.id):icon('wallet')}</div><div><b class="${e.kind}">${labels[e.kind]}</b> ${esc(x?.name||d.code||'')}<small>${all?esc(e.name)+' · ':''}${new Date(e.ts).toLocaleString('ru-RU')}${d.odds?' · '+pct(d.odds)+' · '+d.stake+' → '+d.price+' · Выпало '+pct(d.roll):''}</small>${e.kind==='radar'?'<small>Сектор '+(d.proof.ticket+1)+' · Антенн '+d.hits+' · '+num(d.stake)+' → '+num(d.payout)+'</small>':''}${d.cashback?'<small>Кешбэк +'+num(d.cashback)+'</small>':''}${d.proof?receipt(d,e.owner):d.stop?proof(d):d.commitment?'<details><summary>Хеш рейса</summary><code>'+d.commitment+'</code></details>':''}</div><b>${e.amount?cost(e.amount):''}</b></div>`
+ }).join('')||'<p>Здесь появятся ваши апгрейды, покупки и награды.</p>'}</div>`
+}
+function countdown(end){
+ const sec=Math.max(0,Math.ceil((end-Date.now()-clockDiff)/1000))
+ return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(n=>String(n).padStart(2,'0')).join(':')
+}
+function bonuses(){
+ const when=S.player.claimed+86400000
+ return `<div class="box"><h3>Ежедневный бонус ${cost(S.rules.daily)}</h3>${when>S.now?`<p>Через <time data-end="${when}">${countdown(when)}</time></p>`:btn('daily','Забрать бонус','primary')}</div>
+ <form data-form="code" class="box"><h3>Промокод</h3><div class="row"><input name="code" placeholder="Введите код" required maxlength="24"><button class="primary">Применить</button></div></form>`
+}
+function rewards(){
+ $('main').innerHTML=`<section class="page"><h1>Награды</h1><div class="duo">${bonuses()}</div><h2>Розыгрыши</h2>
+ <div class="trio">${S.draws.map(d=>`<div class="box giveaway ${item(d.item).tone}"><h3>${d.title}</h3>${image(d.item)}<strong>${esc(item(d.item).name)}</strong>${cost(item(d.item).price)}<time data-end="${d.ends}">${countdown(d.ends)}</time>
+ ${btn('join-'+d.period,d.joined?'Вы участвуете':'Участвовать','primary',d.joined?'disabled':'')}
+ <small>Участников — ${d.total}${d.last?' · Победитель — '+esc(d.last):''}</small></div>`).join('')}</div>
+ <p>Участие бесплатное. По окончании таймера сервер выбирает одного из локальных участников и добавляет приз в его инвентарь.</p></section>`
+}
+function accountForm(){
+ return '<section class="page"><form data-form="player-login" class="box login"><h2>Вход в аккаунт NorthFox</h2><label>Пароль игрока<input type="password" name="password" autocomplete="current-password" required></label><button class="primary">Войти</button><small>Пароль находится в data/northfox.txt. После входа откроется инвентарь NorthFox.</small></form></section>'
+}
+function admin(){
+ const a=S.admin
+ if(!a){$('main').innerHTML=`<section class="page"><form class="box login" data-form="login"><h2>Вход в админ-панель</h2><label>Пароль<input required name="password" type="password" autocomplete="current-password"></label><button class="primary">Войти</button><small>Пароль сохранён в data/admin.txt</small></form></section>`;return}
+ 
+ const options=S.items.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')
+ const pages=[
+ settingsForm,
+ ()=>'<input type="search" id="admin-search" placeholder="Поиск по названию или игре">'+S.items.map(x=>`<form data-form="item" class="edit box" data-id="${x.id}">${image(x.id,true)}<label>${x.game}<input name="name" value="${esc(x.name)}" required maxlength="90"></label><label>Цена<input name="price" type="number" min="1" max="1000000" required value="${x.price}"></label><label>Редкость<select name="rarity"><option value="">Авто · ${x.grade}</option>${S.tiers.map(t=>'<option '+(x.rarity===t?'selected':'')+'>'+t+'</option>').join('')}</select></label><label>В продаже<input type="checkbox" name="enabled" ${x.enabled?'checked':''}></label><button>Сохранить</button></form>`).join(''),
+ ()=>a.players.map(u=>`<div class="box"><h3>#${u.id} ${esc(u.name)} ${cost(u.balance)} · Предметов ${u.count}</h3>
+ <form class="row" data-form="balance" data-id="${u.id}"><input type="number" name="delta" required placeholder="Сумма со знаком"><button>Изменить баланс</button></form>
+ <form class="row" data-form="grant" data-id="${u.id}"><select name="item">${options}</select><button>Выдать скин</button></form></div>`).join(''),
+ ()=>`<form class="box" data-form="promo"><label>Код<input required name="code" placeholder="AIR2026" pattern="[a-zA-Z0-9_\\-]{3,24}"></label><label>Сумма<input required name="amount" type="number" min="1"></label><button class="primary">Создать или обновить</button></form>${a.codes.map((p,i)=>`<div class="box row">${esc(p.code)} ${cost(p.amount)} · Активаций ${p.count}${btn('toggle-'+i,p.enabled?'Отключить':'Включить')}</div>`).join('')}`,
+ ()=>events(a.events,true),calculator]
+ $('main').innerHTML=`<section class="page"><div class="row"><h1>Админ-панель</h1>${btn('logout','Выйти')}</div>
+ <div class="tabs">${['Настройки','Каталог','Игроки','Промокоды','Журнал','Прибыль'].map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')}</div>${pages[tab]()}</section>`;forecast();compute(S)
+}
+async function send(path,data={},message='Готово'){
+ if(busy)return
+ busy=true
+ try{
+  if(path==='takeoff'||path==='upgrade'||path==='radar'){
+   Object.assign(data,S.fair,{client})
+  }
+  const {state,result}=await request(path,data)
+  if(path==='takeoff'||path==='upgrade'||path==='radar'){
+   const key='air-proof-'+S.player.id+'-'
+   localStorage[key+S.fair.nonce]=terms({proof:{...S.fair,client,mode:path==='takeoff'?'flight':path},stake:path==='upgrade'?base()+data.extra:data.stake,centers:data.centers,item:data.target,price:item(data.target)?.price,percent:S.rules.cashback,...S.rules})
+   localStorage.removeItem(key+(S.fair.nonce-150))
+  }
+  if((path==='upgrade'||path==='takeoff'||path==='radar')&&!localStorage[clientKey])client=crypto.randomUUID()
+  try{
+   if(path==='radar')await scan(result,fast)
+   if(path==='upgrade')await spin(result,fast,muted?null:audio)
+   if(['advance','land'].includes(path)){
+    const canvas=$('#sky')
+    document.querySelectorAll('.deck button').forEach(x=>x.disabled=true)
+    await sky(canvas,result.step,S.flight.step,result.stop?(result.lost?'crash':'delivery'):'',scenery(S.flight.commitment))
+   }
+  }catch(error){console.warn('Пропущена анимация',error)}
+  dialog.close()
+  adopt(state)
+  if(path==='player-login'){location.href='/upgrade';return}
+  if(path==='upgrade'){
+   selected=result.win?[result.received]:[]
+   extra=0;target=null;shop=false;filters[0]=fresh();filters[1]=fresh();pick()
+   reveal(result)
+  }else if(path==='radar'){
+   modal('Сектор '+(result.proof.ticket+1),`<div class="outcome"><h2>${result.hits?'Сигнал пойман':'Мимо'}</h2><p>Антенн в секторе — ${result.hits}. Вход — ${num(result.stake)} мон.</p>Выплата ${cost(result.payout)}${receipt(result)}${btn('close','Продолжить','primary')}</div>`)
+  }else if(result?.stop){
+   modal(result.lost?'Груз потерян':'Груз доставлен',`<div class="outcome"><h2>${cost(result.payout)}</h2><p>Участок ${result.step} · Вход ${num(result.stake)} монет</p></div>${proof(result)}${btn('close','Закрыть','primary')}`)
+  }else if(path==='buy'){
+   shop=false;filters[0]=fresh();selected=[result.received];extra=0;pick()
+  }else if(message)toast(message)
+  busy=false;render()
+ }catch(e){
+  if(e.status===409||e.status===403){dialog.close();adopt((await request()).state);render()}
+  if(dialog.open)$('dialog [role=alert]').textContent=e.message
+  else toast(e.message)
+ }finally{busy=false;if($('.arena'))update()}
+}
+function change(){
+ extra=0
+ if(base()&&(target===null||!quote(base(),item(target).price,S.rules).valid))pick()
+ board();grid(0);grid(1)
+}
+document.addEventListener('keydown',e=>{
+ if(e.target.matches('.scope [role=button]')&&['Enter',' '].includes(e.key)){
+  e.preventDefault()
+  const key=e.target.dataset.a
+  e.target.dispatchEvent(new MouseEvent('click',{bubbles:true}))
+  document.querySelector('[data-a="'+key+'"]')?.focus()
+ }
+})
+function showPick(){
+ if(target!==null){
+  const game=filters[1].game
+  filters[1]={...fresh(),game:games[game]===item(target).game?game:0}
+ }
+ board();panel(1)
+}
+document.addEventListener('click',e=>{
+ const button=e.target.closest('[data-a]')
+ if(!button||busy)return
+ const [a,v]=button.dataset.a.split('-'),n=Number(v)
+ switch(a){
+  case 'radarhelp':modal('Пеленг',radarHelp);break
+  case 'pattern':case 'antenna':case 'sector':tune(a,n);render();break
+  case 'rules':flightRules();break
+  case 'fair':roundInfo();break
+  case 'newseed':$('dialog [name=client]').value=crypto.randomUUID();break
+  case 'autoseed':delete localStorage[clientKey];client=crypto.randomUUID();dialog.close();break
+  case 'checkround':checkRound(button);break
+  case 'shuffle':shuffle(order);filters[0].sort=0;panel(0);break
+  case 'random':
+   if(!base()&&!extra){shuffle(order);filters[1].sort=0;panel(1);break}
+   pick(2,false,true);showPick();break
+  case 'verify':verifyFlight(button);break
+  case 'preset':flightStake=n;$('[name=stake]').value=n;refreshCargo();break
+  case 'advance':case 'land':if(S.flight)send(a,{flight:S.flight.flight,step:S.flight.step},'');break
+  case 'close':dialog.close();break
+  case 'sound':muted=!muted;localStorage.silent=muted?'1':'0';head();break
+  case 'profile':modal('Профиль',`<form data-form="name"><label>Имя игрока<input name="name" required minlength="2" maxlength="20" value="${esc(S.player.name)}"></label><button>Сохранить</button></form>${btn('manage',icon('bag')+' Мои предметы')}<a class="link" href="/account">${icon('user')} ${S.player.id===1?'Аккаунт NorthFox':'Войти как NorthFox'}</a><a class="link" href="/admin">${icon('shield')} Админ-панель</a>`);break
+  case 'fund':modal('Демобаланс',bonuses()+'<p>Монеты доступны только в локальной версии. Пополнить баланс также можно через админ-панель.</p>');break
+  case 'help':modal('Как играть?',`<p>Выберите до шести предметов в инвентаре и более дорогую цель. Чтобы использовать только баланс, уберите выбранные скины крестиком и нажмите на сумму рядом с ползунком. Можно купить предметы за демомонеты или добавить монеты ползунком.</p><p>Шанс равен сумме входа, делённой на цену цели и умноженной на ${S.rules.rate}%. Максимум — ${S.rules.cap}%. Кнопки цены подбирают ближайший предмет по множителю, кнопки шанса — по вероятности. Например, 2x при входе 100 означает цель за 200. Проверьте фактический шанс на шкале. При проигрыше вернётся ${S.rules.cashback}% входа с округлением вниз. Ранг AIR определяется стартовой ценой, источник редкости указан в подсказке.</p><p>Оранжевый сектор означает выигрыш. Если случайное число от 0,00 до 99,99 меньше шанса, вы получите цель. Входные предметы и добавленные монеты списываются в любом случае.</p><p>В режиме «Быстро» сокращается анимация. Все цены условные.</p>`);break
+  case 'fast':fast=!fast;localStorage.quick=fast?'1':'0';board();break
+  case 'manage':
+   modal('Мои предметы',S.inventory.map(i=>`<div class="row sale">${image(i.item)}<span>${esc(item(i.item).name)}</span>${btn('sell-'+i.id,'Продать '+cost(i.price))}</div>`).join('')||'<p>Инвентарь пуст</p>');break
+  case 'sell':send('sell',{id:n},'Предмет продан');break
+  case 'playerout':send('player-logout',{},'Вы вышли из аккаунта');break
+  case 'amount':{
+   const max=limit()
+   modal('Сумма с баланса',`<form data-form="amount"><label>От 0 до ${num(max)} монет<input type="number" name="value" min="0" max="${max}" value="${extra}" required></label><button class="primary">Применить</button></form>`);break
+  }
+  case 'clear':selected=[];extra=0;board();grid(0);grid(1);break
+  case 'untarget':target=null;board();grid(1);break
+  case 'choose':case 'aim':$(a==='choose'?'#left':'#right').scrollIntoView({behavior:'smooth'});break
+  case 'inventory':case 'shop':shop=a==='shop';filters[0]=fresh();panel(0);break
+  case 'select':
+   if(selected.includes(n))selected=selected.filter(x=>x!==n)
+   else if(selected.length>=6)return toast('Максимум 6 предметов')
+   else selected.push(n)
+   change();break
+  case 'target':target=n;board();grid(1);$('#grid1').scrollTop=0;if(matchMedia('(max-width:820px)').matches)$('.arena').scrollIntoView();break
+  case 'multi':case 'chance':pick(n,a==='chance');showPick();break
+  case 'sort':filters[n].sort=(filters[n].sort+1)%3;panel(n);break
+  case 'price':modal('Цена',`<form data-form="price" data-id="${n}"><div class="row"><label>От<input name="min" type="number" min="0" value="${filters[n].min}"></label><label>До<input name="max" type="number" min="0" value="${filters[n].max}"></label></div><button class="primary">Применить</button></form>${btn('reset-'+n,'Сбросить фильтры')}`);break
+  case 'reset':filters[n]=fresh();panel(n);dialog.close();break
+  case 'buy':modal('Покупка',`<div class="outcome">${image(n)}<h3>${esc(item(n).name)}</h3>${cost(item(n).price)}<p>На балансе ${num(S.player.balance)} монет</p>${S.player.balance>=item(n).price?btn('purchase-'+n,'Купить и выбрать','primary'):btn('fund','Пополнить баланс')}</div>`);break
+  case 'purchase':send('buy',{item:n});break
+  case 'roll':
+   if(!muted&&window.AudioContext){try{audio??=new AudioContext();audio.resume().catch(()=>{})}catch{}}
+   send('upgrade',{ids:selected,target,extra,last:S.events[0]?.id||0,odds:quote(base()+extra,item(target).price,S.rules).odds});break
+  case 'daily':send('daily',{},'Бонус начислен');break
+  case 'join':send('join',{period:n,ends:S.draws[n].ends},'Вы участвуете');break
+  case 'tab':tab=n;admin();break
+  case 'toggle':{const p=S.admin.codes[n];send('admin/code',{...p,enabled:!p.enabled});break}
+  case 'logout':send('logout');break
+ }
+})
+document.addEventListener('input',e=>{
+ const x=e.target
+ if(busy)return
+ if(x.closest('[data-form=settings]'))forecast()
+ if(x.id.startsWith('sim'))compute(S)
+ if(x.name==='signal'){radarState.stake=+x.value;updatePay(S,cost)}
+ if(x.id==='admin-search'){
+  document.querySelectorAll('.edit').forEach(el=>{el.hidden=!(el.querySelector('[name=name]').value+' '+el.querySelector('label').textContent).toLowerCase().includes(x.value.toLowerCase())})
+ }
+ if(x.name==='stake'){flightStake=+x.value;refreshCargo()}
+ if(x.id==='extra'){extra=Number(x.value);update()}
+ if(x.dataset.k!==undefined){filters[x.dataset.k].q=x.value;grid(+x.dataset.k)}
+ if(x.dataset.game!==undefined){filters[x.dataset.game].game=+x.value;grid(+x.dataset.game)}
+})
+document.addEventListener('change',e=>{
+ if(e.target.id==='extra'&&!busy)grid(1)
+ if(e.target.name==='cap'&&e.target.validity.valid){
+  const field=$('[name=chances]'),cap=+e.target.value
+  const values=field.value.trim().split(/\s+/).map(Number)
+  if(values.some(v=>v>cap))field.value=[...new Set(values.map(v=>Math.min(cap,v)))].join(' ')
+ }
+})
+document.addEventListener('submit',e=>{
+ e.preventDefault()
+ const form=e.target,id=Number(form.dataset.id),type=form.dataset.form
+ const b=Object.fromEntries(new FormData(form))
+ switch(type){
+ case 'radar':send('radar',{stake:+b.signal,centers:[...radarState.centers],last:S.events[0]?.id||0},'');return
+ case 'takeoff':flightStake=+b.stake;send('takeoff',{stake:+b.stake,last:S.events[0]?.id||0},'');return
+ case 'amount':extra=+b.value;dialog.close();board();grid(1);return
+ case 'price':
+  if(b.max&&+b.min>+b.max){$('dialog [role=alert]').textContent='Проверьте диапазон';return}
+  Object.assign(filters[id],b);dialog.close();panel(id);return
+ case 'seed':
+  if(!/^[\p{L}\p{N}_.-]{1,64}$/u.test(b.client)){$('dialog [role=alert]').textContent='До 64 букв, цифр, точек, дефисов или подчёркиваний';return}
+  localStorage[clientKey]=client=b.client;dialog.close();return
+ case 'settings':{
+  const nums=v=>v.trim().split(/\s+/).map(x=>Number(x.replace(',','.')))
+  send('admin/settings',{radar:+b.radar,cap:+b.cap,rate:+b.rate,daily:+b.daily,cashback:+b.cashback,chances:nums(b.chances),multipliers:nums(b.multipliers),rates:[0,...Array.from({length:7},(_,i)=>Math.round(100*b['r'+i]))],weights:[0,1,2,3].map(i=>+b['w'+i])},'Настройки сохранены');return
+ }
+ case 'item':send('admin/item',{item:id,price:+b.price,enabled:!!b.enabled,name:b.name,rarity:b.rarity});return
+ case 'grant':send('admin/grant',{item:+b.item,owner:id});return
+ case 'balance':send('admin/balance',{owner:id,delta:+b.delta});return
+ case 'promo':send('admin/code',{amount:+b.amount,enabled:true,code:b.code.toUpperCase()});return
+ default:send(type,b)
+ }
+})
+async function init(){
+ try{
+  adopt((await request()).state)
+  selected=S.inventory.slice(0,1).map(x=>x.id);pick()
+  
+  render()
+ }catch(e){$('main').textContent='Нет связи с локальным сервером. Обновите страницу.';console.error(e)}
+}
+setInterval(()=>{
+ if(busy)return
+ for(const t of document.querySelectorAll('time[data-end]')){
+  t.textContent=countdown(+t.dataset.end)
+  if(t.textContent==='00:00:00'){send('state',{},'');break}
+ }
+},1000)
+window.addEventListener('pageshow',e=>{if(e.persisted)send('state',{},'')})
+document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden&&!busy&&S&&!dialog.open&&['/','/airdrop','/radar'].includes(route())&&!document.activeElement?.matches('input,select'))send('state',{},'')
+})
+init()
+
+const routeSteps=['Взлёт','Набор высоты','Плато','Перевал','Граница зоны','Гроза','Турбулентность','Сброс груза']
+let flightStake=500
+function flightRules(){
+ const {rates,weights}=S.flight||S.rules
+ modal('Правила рейса',`<p>Первые четыре участка безопасны. Дальше можно забрать груз или продолжить. Множитель показывает всю выплату с учётом входа. Сумма округляется вниз.</p>
+ <p>Перед рейсом сервер фиксирует секрет. Из него и вашего значения вычисляется один из четырёх исходов. Веса исходов по порядку — ${weights.join(' / ')}. При последнем исходе доставка автоматическая после седьмого участка.</p>
+ ${[4,5,6].map(i=>'<div class="row"><b>Участок '+(i+1)+' · '+mult(rates[i+1]/100)+'</b><span>Риск '+num(risk(i,weights))+'%</span></div>').join('')}
+ <p>Риск указан для перехода с предыдущего участка. Условия сохраняются до завершения рейса. Проверить расчёт можно в истории.</p>`)
+}
+function refreshCargo(){
+ const {rates}=S.rules
+ const amt=Number.isInteger(flightStake)&&flightStake>=10&&flightStake<=10000?flightStake:0
+ for(const el of document.querySelectorAll('[data-cargo]'))el.textContent=amt?num(cargo(amt,+el.dataset.cargo,rates)):'—'
+ $('#maxCargo').innerHTML=amt?cost(cargo(amt,7,rates)):'—'
+ for(const el of document.querySelectorAll('.presets button'))el.classList.toggle('chosen',el.dataset.a==='preset-'+amt)
+}
+function hangar(){
+ const f=S.flight,step=f?.step||0,amount=f?.stake||flightStake
+ const {weights,rates}=f||S.rules
+ const danger=risk(step,weights)
+ const recent=S.events.filter(e=>['delivery','crash'].includes(e.kind))
+ const serial=f?.nonce||S.fair.nonce
+ const variant=scenery(f?.commitment||S.fair.commitment)
+ const titles=['Северный перевал','Медная долина','Полярный хребет']
+ $('main').innerHTML=`<section class="flight">
+ <div class="row flightTitle"><h1>Аирдроп</h1>${!f?btn('fair',icon('shield',16)+' Раунд №'+serial):''}${btn('rules',icon('help',16)+'Правила рейса')}</div>
+ <div class="horizon">
+ <canvas id="sky" aria-label="Грузовой самолёт над горным хребтом"></canvas>
+ <div class="flightHUD"><span>AG-${String(serial).padStart(3,'0')} &nbsp; / &nbsp; ${titles[variant%3]}</span><strong>${f?routeSteps[step]:'Готов к вылету'}</strong></div>
+ <div class="beacon ${danger?'hazard':''}">${f?'Участок '+(step+1)+' / 7':'7 участков'}<b>${danger?'Риск '+num(danger)+'%':f?'Без риска':'До '+mult(rates[7]/100)}</b></div>
+ </div>
+ <div class="ticker">${rates.slice(1).map((r,i)=>`<div class="${step>=i+1?'past':''} ${step===i?'next':''}"><span>${step>i?'✓ ':''}0${i+1}</span><strong>${mult(r/100)}</strong><small>${coin}<span data-cargo="${i+1}">${num(cargo(amount,i+1,rates))}</span></small></div>`).join('')}</div>
+ <div class="deck">
+ ${f?`<div><small>Вход</small>${cost(amount)}</div><div><small>Груз сейчас</small>${cost(cargo(amount,step,rates))}</div>
+ <div><small>Следующий участок</small>${cost(cargo(amount,step+1,rates))}</div>
+ ${btn('land','Забрать груз','collect',!step?'disabled':'')}
+ ${btn('advance','Лететь дальше '+icon('plane'),'primary')}`:
+ `<form data-form="takeoff"><label>Вход в рейс<input name="stake" inputmode="numeric" type="number" min="10" max="10000" required value="${amount}"></label>
+ <div class="presets">${[100,500,1000,5000].map(n=>`<button type="button" data-a="preset-${n}">${num(n)}</button>`).join('')}</div>
+ <div><small>Выплата за 7 участков</small><span id="maxCargo"></span></div>
+ <button class="primary">Начать рейс ${icon('plane')}</button></form>`}
+ </div>
+ <div class="flightNote"><b class="${danger?'risk':''}">${danger?'Риск потери '+num(danger)+'%':'Первые 4 участка без риска'}</b>
+ <span>${f?'Заберите груз до отказа. После седьмого участка выплата автоматическая.':'Сумма под множителем показывает, сколько получите, если заберёте груз на этом участке.'}</span></div>
+ ${f?`<details><summary>Хеш рейса до старта</summary><code>${f.commitment}</code></details>`:''}
+ ${recent.length?'<h2>Последние рейсы</h2>'+events(recent.slice(0,6)):''}
+ </section>`
+ if(!f)refreshCargo()
+ sky($('#sky'),step,step,'',variant)
+}
+
+
+function proof(d){
+ if(d.proof)return receipt(d)
+ return `<details class="proof"><summary>Проверить рейс</summary><p>Отказ на участке ${d.stop}. Сверьте хеш с записью о взлёте.</p>
+ <code>${d.commitment}</code><p>Строка для SHA-256</p><code>${proofText(d.flight,d.stake,d.stop,d.salt)}</code>
+ ${btn('verify','Сверить SHA-256')}</details>`
+}
+async function verifyFlight(button){
+ const [saved,src]=button.closest('details').querySelectorAll('code')
+ const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(src.textContent))
+ const hex=Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
+ button.textContent=hex===saved.textContent?'Хеш совпадает':'Хеш не совпадает'
+}
+function reveal(r){
+ modal(r.win?'Апгрейд удался':'Неудача',`<div class="outcome gradeResult ${r.win?'won':'failed'}">
+ <div class="wonItem">${image(r.item)}</div>
+ <h3>${esc(item(r.item).name)}</h3>
+ <p>${r.win?'Предмет добавлен в инвентарь.':'Кешбэк +'+num(r.cashback)+' мон. · '+r.percent+'% входа'}</p>
+ <div class="receipt"><span>Стоимость входа${cost(r.stake)}</span><span>Шанс<b>${pct(r.odds)}</b></span><span>Выпало<b>${pct(r.roll)}</b></span></div>
+ ${receipt(r)}${btn('close','Продолжить','primary')}</div>`)
+}
