@@ -3,7 +3,7 @@ import {radarState,tune,radarView,updatePay,radarHelp,scan,calculator,compute} f
 import {mint,coin,instrument,spin} from './metal.mjs'
 import {sky} from './sky.mjs'
 import {verify} from './check.mjs'
-import { quote,cargo,risk,proofText,message,refund } from './math.mjs'
+import { withWelcome,addCoins,quote,cargo,risk,proofText,message,refund } from './math.mjs'
 const $=q=>document.querySelector(q)
 const paths={
  shuffle:'M3 6h3c6 0 6 12 12 12h3m-3-3 3 3-3 3M3 18h3q2 0 4-4m4-6q2-2 4-2h3m-3-3 3 3-3 3',
@@ -105,6 +105,22 @@ function roundInfo(){
  <form data-form="seed"><label>Ваше значение<input name="client" value="${esc(client)}" required maxlength="64"></label><div class="row"><button type="button" data-a="newseed">Случайное</button><button class="primary">Применить</button></div></form>
  <p>Если оставить автоматический выбор, каждую попытку браузер создаёт новое значение. Вручную заданное значение сохраняется на этом устройстве.</p>${btn('autoseed','Вернуть автоматический выбор')}`)
 }
+function nextSlot(){
+ return S.player.rounds<3?S.player.rounds+1:0
+}
+function welcomeNote(){
+ if(!['/','/radar','/airdrop'].includes(route()))return ''
+ const slot=route()==='/airdrop'&&S.flight?S.flight.slot:nextSlot()
+ if(!slot)return ''
+ return `<details class="welcome"><summary>${icon('shield',18)}<b>Стартовая защита · ${slot}/3</b><span>${slot===1?'Возврат 100% потери до 100 монет':'Возврат 50% потери до 50 монет'}</span></summary>
+ <p>Первые три раунда общие для всех режимов. В первом вернём до 100 монет, в двух следующих — половину потери, максимум по 50. Считаем после выплаты и кешбэка. Возврат идёт на баланс монетами, включая стоимость использованных предметов. Победа тоже засчитывается. Для рейса защита закрепляется при взлёте. Шансы не меняются.</p></details>`
+}
+function welcomeReceipt(d){
+ if(!d.slot)return ''
+ const paid=d.win===undefined?d.payout:d.win?d.price:d.cashback
+ const delta=addCoins(addCoins(paid,d.rebate),-d.stake)
+ return `<p class="welcomeResult">Стартовая защита ${d.slot}/3 · +${num(d.rebate)} мон.<br>Итог с учётом входа и предметов · ${delta>0?'+':''}${num(delta)} мон.</p>`
+}
 function receipt(d,owner=S.player.id){
  const p=d.proof
  if(!p)return ''
@@ -119,6 +135,7 @@ function receipt(d,owner=S.player.id){
 function terms(d){
  const {nonce,client,mode,commitment}=d.proof
  const config=mode==='daily'?[d.daily,d.extraDaily,d.extraChance]:mode==='radar'?[d.centers,d.radar]:mode==='flight'?[d.rates,d.weights]:[d.item,d.price,d.cap,d.rate,d.percent]
+ if(mode!=='daily'&&d.slot!==undefined)config.push(d.slot)
  return JSON.stringify([nonce,client,mode,commitment,d.stake,...config])
 }
 async function checkRound(button){
@@ -164,7 +181,7 @@ function overview(){
  const log=S.admin?.events||S.events,rows=settledStats(log)
  const total={label:'Всего'}
  for(const key of ['staked','returned','rounds','profit'])total[key]=rows.reduce((n,r)=>n+r[key],0)
- return `<section class="box tuning"><h2>Завершённые раунды</h2><p>Последние ${log.length} событий журнала. Учитываем стоимость предметов на момент игры, кешбэк и выплату при выходе. Бонусы и незавершённые рейсы исключены.</p>
+ return `<section class="box tuning"><h2>Завершённые раунды</h2><p>Последние ${log.length} событий журнала. Учитываем стоимость предметов на момент игры, кешбэк и выплату при выходе. Стартовые возвраты включены в выплаты. Ежедневные бонусы и незавершённые рейсы исключены.</p>
  ${reportTable(['Режим','Раунды','Оборот','Выплаты','Доход','Маржа'],[total,...rows].map(r=>[r.label,r.rounds,num(r.staked),num(r.returned),num(r.profit),r.staked?num(100*r.profit/r.staked)+'%':'—']))}</section>`
 }
 let scenario={...baseline},lastModel=null
@@ -177,11 +194,12 @@ function scenarioForm(){
   fields+=`<label>${l}<input type="number" name="${k}" min="${min}" max="${max}" value="${scenario[k]}" required></label>`
  }
  return `<form class="box tuning" data-form="simulation"><h2>Монте-Карло · один месяц</h2>
- <p>Все суммы в виртуальных монетах. Взносы и выводы условные. В демо нет платежей. За каждые 24 часа доступно ${num(S.rules.daily)} мон. и ещё ${num(S.rules.extraDaily)} с шансом ${S.rules.extraChance}%. Суммы меняются в настройках.</p>
+ <p>Все суммы в виртуальных монетах. Взносы и выводы условные. В демо нет платежей. За каждые 24 часа доступно ${num(S.rules.daily)} мон. и ещё ${num(S.rules.extraDaily)} с шансом ${S.rules.extraChance}%. Суммы меняются в настройках. Новые игроки получают защиту первых трёх раундов один раз.</p>
  <div class="row"><button type="button" data-a="basecase">Базовый сценарий</button><button type="button" data-a="guestcase">Старт гостя</button></div>
  <div class="fields"><label>Состав игроков${pickMode('mixed','Разные профили','Одинаковый план')}</label><label>Доплата при получении${pickMode('full','Всегда максимум','По шансу из настроек')}</label></div>
  ${fields}</div>
  <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Бонус доступен все 30 дней, включая дни без игры. Для проверки максимальных расходов выберите «Всегда максимум» и 100% получений. Если денег на вход не хватает, он довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня выводит всё сверх заданного остатка.</p>
+ <p>В первом раунде новичка защита покрывает до 100 монет потери, в двух следующих — половину потери до 50 монет за раунд. Возвраты включены в расходы на бонусы.</p>
  <p>Предметы сразу продаются по номиналу. Цена цели расчётная. При одинаковом плане все выходят на выбранном участке и используют случайные схемы Пеленга.</p>
  <p>В смешанной модели 10% только получают бонус без взносов. Ещё 30% играют половину раундов с выходом не позже 4-го участка и схемой «Охват». 45% играют по плану со схемой «Баланс», 15% играют вдвое чаще со схемой «В точку». Профиль выбирается случайно на месяц. Исход определяется правилами конкретного раунда.</p><p> Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
  <button class="primary" type="submit">Рассчитать месяц</button>
@@ -194,12 +212,13 @@ function monthReport({summary:m,margin,lossPercent,positivePercent,budget,cohort
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
  <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В худшем 1% месяцев результат не превышал ${fmt(m.net.p01)} мон.</p>
  <h3>Бюджет на 30 дней</h3>
+ <p class="${m.net.avg<=0?'low':''}">Стартовая защита обходится в среднем в ${fmt(m.rebates.avg)} мон. за месяц при доле новичков ${c.newcomers}%. ${m.net.avg<=0?'В этом сценарии расходы в среднем превышают доход.':''}</p>
  <p>При максимуме ${num(budget.maxDaily)} мон. на человека в день общая сумма выдач ограничена ${num(budget.expense)} мон. за месяц для этой группы. Средняя точка безубыточности при ежедневной выдаче всем составляет ${fmt(budget.mean)} мон. на игрока в день.</p>
  <p>${cap?'По нижнему 1-му процентилю бюджета ориентир до '+num(cap)+' мон. в день.':'Даже без ежедневной выдачи в нижнем 1% прогонов нет запаса.'} Оценка сохраняет оборот и расходы текущего прогона. После изменения бонуса повторите расчёт. Прибыль не гарантирована.</p>
  ${reportTable(['Профиль','Игроков','В плюсе','Итог на игрока'],cohorts.map(g=>[g.name,fmt(g.players),fmt(g.positive),fmt(g.delta)]))}
  <p>Итог игрока учитывает все выводы, остаток и личные взносы. В результат площадки дополнительно входят её расходы.</p>
  ${reportTable(['За месяц','Среднее','5%','Медиана','95%'],Object.entries(indicators).map(([k,l])=>[l,...['avg','p05','median','p95'].map(p=>fmt(m[k][p]))]))}
- <p>В 90% центральных исходов показатель лежит между столбцами 5% и 95%. Границы считаются для каждой строки отдельно. Игрок в плюсе, если выводы и остаток превышают его взносы.</p>
+ <p>Столбцы 5% и 95% показывают границы центральных 90% результатов. Границы считаются для каждой строки отдельно. Игрок в плюсе, если выводы и остаток превышают его взносы.</p>
  <p>Результат = взносы − выводы − остатки − расходы. Вывод при полном закрытии включает все остатки. В расчёте нет комиссии за гипотетическое закрытие. Это сценарий поведения, фактические показатели могут отличаться.</p>`
 }
 async function simulateMonth(form,b){
@@ -244,7 +263,7 @@ function settingsForm(){
  <h2>Аирдроп</h2><h3>Множители выплаты</h3>
  <div class="fields">${s.rates.slice(1).map((r,i)=>field('Участок '+(i+1),'r'+i,r/100,.01,100,.01)).join('')}</div>
  <h3>Веса исходов</h3><div class="fields">${s.weights.map((w,i)=>field(i===3?'Доставка':'Отказ на '+(5+i)+'-м','w'+i,w,1,1000)).join('')}</div>
- <p>Вероятность исхода равна его весу, делённому на сумму весов. При равных весах каждый исход имеет шанс 25%. Первые 4 участка безопасны. Изменения действуют со следующего рейса.</p>
+ <p>Средняя выплата при любом выходе не может превышать вход. Сумма коэффициента апгрейда и кешбэка ограничена 100%. Вероятность исхода равна его весу, делённому на сумму весов. При равных весах каждый исход имеет шанс 25%. Первые 4 участка безопасны. Изменения действуют со следующего рейса.</p>
  <output id="forecast"></output><button class="primary">Сохранить настройки</button></form>`
 }
 function forecast(){
@@ -284,6 +303,7 @@ function render(){
  }else if(route()==='/admin')admin()
  else if(route()==='/rewards')rewards()
  else $('main').innerHTML=`<section class="page"><h1>История</h1>${events(S.events)}</section>`
+ $('main').insertAdjacentHTML('afterbegin',welcomeNote())
  renderStream(true)
  $('main').insertAdjacentHTML('beforeend',`<footer><span>AIR GRADE · Демо · Без вывода предметов</span><a href="/admin">${icon('shield',16)}Админ-панель</a></footer>`)
 }
@@ -322,7 +342,7 @@ function update(){
  $('.roll').disabled=!valid||busy
  if($('#cashsum'))$('#cashsum').innerHTML=cost(extra)
  document.querySelectorAll('.mult button').forEach(el=>el.disabled=!stake)
- $('#hint').textContent=!stake?'Выберите скины или укажите сумму с баланса':!price?'Выберите цель апгрейда':!valid?'Выберите цель дороже или уберите часть предметов':(odds===100*S.rules.cap?'Максимум · ':'')+('Кешбэк при неудаче · '+num(refund(stake,S.rules.cashback))+' мон.')
+ $('#hint').textContent=!stake?'Выберите скины или укажите сумму с баланса':!price?'Выберите цель апгрейда':!valid?'Выберите цель дороже или уберите часть предметов':(odds===100*S.rules.cap?'Максимум · ':'')+('При неудаче · '+num(addCoins(refund(stake,S.rules.cashback),withWelcome({stake,win:false,cashback:refund(stake,S.rules.cashback)},nextSlot()).rebate))+' мон. с учётом возвратов')
 }
 
 function panel(k){
@@ -338,7 +358,7 @@ function panel(k){
 }
 function grid(k){
  const f=filters[k],inv=!k&&!shop,stake=base()+extra
- const rows=(inv?S.inventory.map(i=>({...item(i.item),key:i.id})):available().map(x=>({...x,key:x.id}))).filter(x=>(!f.game||x.game===games[f.game])&&x.name.toLowerCase().includes(f.q.toLowerCase().trim())&&x.price>=Number(f.min)&&(!f.max||x.price<=Number(f.max)))
+ const rows=(inv?S.inventory.map(i=>({...item(i.item),price:i.price,key:i.id})):available().map(x=>({...x,key:x.id}))).filter(x=>(!f.game||x.game===games[f.game])&&x.name.toLowerCase().includes(f.q.toLowerCase().trim())&&x.price>=Number(f.min)&&(!f.max||x.price<=Number(f.max)))
  if(f.sort)rows.sort((a,b)=>(a.price-b.price)*(f.sort===1?1:-1))
  else if(!inv){
   const rank=x=>x.id===target&&k?-1:order.indexOf(x.id)
@@ -355,7 +375,7 @@ const labels={radar:'Пеленг',takeoff:'Аирдроп · Взлёт',crash:
 function events(list,all=false){
  return `<div class="log">${list.map(e=>{
  const d=e.details,x=item(d.item)
- return `<div class="entry"><div>${x?image(x.id):icon('wallet')}</div><div><b class="${e.kind}">${labels[e.kind]}</b> ${esc(x?.name||d.code||'')}<small>${all?esc(e.name)+' · ':''}${new Date(e.ts).toLocaleString('ru-RU')}${d.odds?' · '+pct(d.odds)+' · '+d.stake+' → '+d.price+' · Выпало '+pct(d.roll):''}</small>${e.kind==='radar'?'<small>Сектор '+(d.proof.ticket+1)+' · Антенн '+d.hits+' · '+num(d.stake)+' → '+num(d.payout)+'</small>':''}${d.cashback?'<small>Кешбэк +'+num(d.cashback)+'</small>':''}${d.proof?receipt(d,e.owner):d.stop?proof(d):d.commitment?'<details><summary>Хеш рейса</summary><code>'+d.commitment+'</code></details>':''}</div><b>${e.amount?cost(e.amount):''}</b></div>`
+ return `<div class="entry"><div>${x?image(x.id):icon('wallet')}</div><div><b class="${e.kind}">${labels[e.kind]}</b> ${esc(x?.name||d.code||'')}<small>${all?esc(e.name)+' · ':''}${new Date(e.ts).toLocaleString('ru-RU')}${d.odds?' · '+pct(d.odds)+' · '+d.stake+' → '+d.price+' · Выпало '+pct(d.roll):''}</small>${e.kind==='radar'?'<small>Сектор '+(d.proof.ticket+1)+' · Антенн '+d.hits+' · '+num(d.stake)+' → '+num(d.payout)+'</small>':''}${d.cashback?'<small>Кешбэк +'+num(d.cashback)+'</small>':''}${d.proof?welcomeReceipt(d):""}${d.proof?receipt(d,e.owner):d.stop?proof(d):d.commitment?'<details><summary>Хеш рейса</summary><code>'+d.commitment+'</code></details>':''}</div><b>${e.amount?cost(e.amount):''}</b></div>`
  }).join('')||'<p>Здесь появятся ваши апгрейды, покупки и награды.</p>'}</div>`
 }
 function countdown(end){
@@ -388,7 +408,7 @@ function admin(){
  ()=>a.players.map(u=>`<div class="box"><h3>#${u.id} ${esc(u.name)} ${cost(u.balance)} · Предметов ${u.count}</h3>
  <form class="row" data-form="balance" data-id="${u.id}"><input type="number" name="delta" required placeholder="Сумма со знаком"><button>Изменить баланс</button></form>
  <form class="row" data-form="grant" data-id="${u.id}"><select name="item">${options}</select><button>Выдать скин</button></form></div>`).join(''),
- ()=>`<form class="box" data-form="promo"><label>Код<input required name="code" placeholder="AIR2026" pattern="[a-zA-Z0-9_\\-]{3,24}"></label><label>Сумма<input required name="amount" type="number" min="1"></label><button class="primary">Создать или обновить</button></form>${a.codes.map((p,i)=>`<div class="box row">${esc(p.code)} ${cost(p.amount)} · Активаций ${p.count}${btn('toggle-'+i,p.enabled?'Отключить':'Включить')}</div>`).join('')}`,
+ ()=>`<form class="box" data-form="promo"><label>Код<input required name="code" placeholder="AIR2026" pattern="[a-zA-Z0-9_\\-]{3,24}"></label><label>Сумма<input required name="amount" type="number" min="1"></label><label>Всего активаций<input required name="maxUses" type="number" min="1" max="100000" value="100"></label><button class="primary">Создать или обновить</button></form>${a.codes.map((p,i)=>`<div class="box row">${esc(p.code)} ${cost(p.amount)} · Активаций ${p.count} / ${p.maxUses}${btn('toggle-'+i,p.enabled?'Отключить':'Включить')}</div>`).join('')}`,
  ()=>events(a.events,true),calculator,scenarioForm,overview,activityForm]
  $('main').innerHTML=`<section class="page"><div class="row"><h1>Админ-панель</h1>${btn('logout','Выйти')}</div>
  <div class="tabs">${['Настройки','Каталог','Игроки','Промокоды','Журнал','За раунд','Монте-Карло','Сводка','Лента и онлайн'].map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')}</div>${pages[tab]()}</section>`;forecast();compute(S)
@@ -404,7 +424,7 @@ async function send(path,data={},message='Готово'){
   const {state,result}=await request(path,data)
   if(drawsTicket){
    const key='air-proof-'+S.player.id+'-'
-   localStorage[key+S.fair.nonce]=terms({proof:{...S.fair,client,mode:path==='takeoff'?'flight':path},stake:path==='upgrade'?base()+data.extra:data.stake,centers:data.centers,item:data.target,price:item(data.target)?.price,percent:S.rules.cashback,...S.rules})
+   localStorage[key+S.fair.nonce]=terms({proof:{...S.fair,client,mode:path==='takeoff'?'flight':path},stake:path==='upgrade'?base()+data.extra:data.stake,centers:data.centers,item:data.target,price:item(data.target)?.price,percent:S.rules.cashback,slot:nextSlot(),...S.rules})
    localStorage.removeItem(key+(S.fair.nonce-150))
   }
   if(drawsTicket&&!localStorage[clientKey])client=crypto.randomUUID()
@@ -427,9 +447,9 @@ async function send(path,data={},message='Готово'){
   }else if(path==='daily'){
    modal('Ежедневный бонус',`<div class="outcome"><h2>${cost(result.payout)}</h2><p>${result.extra?'Выпала доплата +'+num(result.extra):'Начислена гарантированная сумма'}</p></div>${receipt(result)}${btn('close','Закрыть','primary')}`)
   }else if(path==='radar'){
-   modal('Сектор '+(result.proof.ticket+1),`<div class="outcome"><h2>${result.hits?'Сигнал пойман':'Мимо'}</h2><p>Антенн в секторе — ${result.hits}. Вход — ${num(result.stake)} мон.</p>Выплата ${cost(result.payout)}${receipt(result)}${btn('close','Продолжить','primary')}</div>`)
+   modal('Сектор '+(result.proof.ticket+1),`<div class="outcome"><h2>${result.hits?'Сигнал пойман':'Мимо'}</h2><p>Антенн в секторе — ${result.hits}. Вход — ${num(result.stake)} мон.</p>Всего на баланс ${cost(addCoins(result.payout,result.rebate||0))}${welcomeReceipt(result)}${receipt(result)}${btn('close','Продолжить','primary')}</div>`)
   }else if(result?.stop){
-   modal(result.lost?'Груз потерян':'Груз доставлен',`<div class="outcome"><h2>${cost(result.payout)}</h2><p>Участок ${result.step} · Вход ${num(result.stake)} монет</p></div>${proof(result)}${btn('close','Закрыть','primary')}`)
+   modal(result.lost?'Груз потерян':'Груз доставлен',`<div class="outcome"><h2>${cost(addCoins(result.payout,result.rebate||0))}</h2><p>Участок ${result.step} · Вход ${num(result.stake)} · Груз ${num(result.payout)} монет</p></div>${welcomeReceipt(result)}${proof(result)}${btn('close','Закрыть','primary')}`)
   }else if(path==='buy'){
    shop=false;filters[0]=fresh();selected=[result.received];extra=0;pick()
   }else if(message)toast(message)
@@ -508,7 +528,7 @@ document.addEventListener('click',e=>{
   case 'price':modal('Цена',`<form data-form="price" data-id="${n}"><div class="row"><label>От<input name="min" type="number" min="0" value="${filters[n].min}"></label><label>До<input name="max" type="number" min="0" value="${filters[n].max}"></label></div><button class="primary">Применить</button></form>${btn('reset-'+n,'Сбросить фильтры')}`);break
   case 'reset':filters[n]=fresh();panel(n);dialog.close();break
   case 'buy':modal('Покупка',`<div class="outcome">${image(n)}<h3>${esc(item(n).name)}</h3>${cost(item(n).price)}<p>На балансе ${num(S.player.balance)} монет</p>${S.player.balance>=item(n).price?btn('purchase-'+n,'Купить и выбрать','primary'):btn('fund','Пополнить баланс')}</div>`);break
-  case 'purchase':send('buy',{item:n});break
+  case 'purchase':send('buy',{item:n,last:S.events[0]?.id||0});break
   case 'roll':
    if(!muted&&window.AudioContext){try{audio??=new AudioContext();audio.resume().catch(()=>{})}catch{}}
    send('upgrade',{ids:selected,target,extra,last:S.events[0]?.id||0,odds:quote(base()+extra,item(target).price,S.rules).odds});break
@@ -566,16 +586,19 @@ document.addEventListener('submit',e=>{
   send('admin/settings',{radar:+b.radar,cap:+b.cap,rate:+b.rate,daily:+b.daily,extraDaily:+b.extraDaily,extraChance:+b.extraChance,cashback:+b.cashback,chances:nums(b.chances),multipliers:nums(b.multipliers),rates:[0,...Array.from({length:7},(_,i)=>Math.round(100*b['r'+i]))],weights:[0,1,2,3].map(i=>+b['w'+i])},'Настройки сохранены');return
  }
  case 'item':send('admin/item',{item:id,price:+b.price,enabled:!!b.enabled,name:b.name,rarity:b.rarity});return
- case 'grant':send('admin/grant',{item:+b.item,owner:id});return
- case 'balance':send('admin/balance',{owner:id,delta:+b.delta});return
- case 'promo':send('admin/code',{amount:+b.amount,enabled:true,code:b.code.toUpperCase()});return
+ case 'grant':send('admin/grant',{item:+b.item,owner:id,last:S.admin.players.find(x=>x.id===id).last});return
+ case 'balance':send('admin/balance',{owner:id,delta:+b.delta,last:S.admin.players.find(x=>x.id===id).last});return
+ case 'promo':send('admin/code',{amount:+b.amount,maxUses:+b.maxUses,enabled:true,code:b.code.toUpperCase()});return
  default:send(type,b)
  }
 })
 async function init(){
  try{
   adopt((await request()).state)
-  selected=S.inventory.slice(0,1).map(x=>x.id);pick()
+  const first=nextSlot()?S.inventory.find(x=>x.price<=100):S.inventory[0]
+  selected=first?[first.id]:[]
+  if(nextSlot())pick(Math.min(75,S.rules.cap),true)
+  else pick()
   
   render()
  }catch(e){$('main').textContent='Нет связи с локальным сервером. Обновите страницу.';console.error(e)}
@@ -595,7 +618,7 @@ document.addEventListener('visibilitychange',()=>{
 init()
 
 const routeSteps=['Взлёт','Набор высоты','Плато','Перевал','Граница зоны','Гроза','Турбулентность','Сброс груза']
-let flightStake=500
+let flightStake=100
 function flightRules(){
  const {rates,weights}=S.flight||S.rules
  modal('Правила рейса',`<p>Первые четыре участка безопасны. Дальше можно забрать груз или продолжить. Множитель показывает всю выплату с учётом входа. ${S.flight&&(S.flight.version??1)===1?'Для этого старого рейса сумма округляется вниз.':'Выплаты сохраняют дробную часть.'}</p>
@@ -638,7 +661,7 @@ function hangar(){
  <button class="primary">Начать рейс ${icon('plane')}</button></form>`}
  </div>
  <div class="flightNote"><b class="${danger?'risk':''}">${danger?'Риск потери '+num(danger)+'%':'Первые 4 участка без риска'}</b>
- <span>${f?'Заберите груз до отказа. После седьмого участка выплата автоматическая.':'Сумма под множителем показывает, сколько получите, если заберёте груз на этом участке.'}</span></div>
+ <span>${f?'Заберите груз до отказа. После седьмого участка выплата автоматическая.':'Под множителем указана выплата без стартовой защиты. Возврат за потерю начисляется отдельно.'}</span></div>
  ${f?`<details><summary>Хеш рейса до старта</summary><code>${f.commitment}</code></details>`:''}
  ${recent.length?'<h2>Последние рейсы</h2>'+events(recent.slice(0,6)):''}
  </section>`
@@ -665,5 +688,5 @@ function reveal(r){
  <h3>${esc(item(r.item).name)}</h3>
  <p>${r.win?'Предмет добавлен в инвентарь.':'Кешбэк +'+num(r.cashback)+' мон. · '+r.percent+'% входа'}</p>
  <div class="receipt"><span>Стоимость входа${cost(r.stake)}</span><span>Шанс<b>${pct(r.odds)}</b></span><span>Выпало<b>${pct(r.roll)}</b></span></div>
- ${receipt(r)}${btn('close','Продолжить','primary')}</div>`)
+ ${welcomeReceipt(r)}${receipt(r)}${btn('close','Продолжить','primary')}</div>`)
 }

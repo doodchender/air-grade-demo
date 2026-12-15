@@ -50,7 +50,7 @@ async function api(name,body={},status=200){
 }
 try{
  if(child)await Promise.race([once(child.stdout,'data'),once(child,'exit').then(()=>{throw Error('server exited')})])
- const {state:s}=await api('state')
+ const {state:s}=await api('player-login',{password:readFileSync(dir+'/northfox.txt','utf8').trim()})
  assert.equal(s.items.length,catalog.length)
  assert(catalog.length>=300)
  assert.equal(s.player.balance,100000)
@@ -74,7 +74,7 @@ try{
  const [first,second]=s.inventory
  const target=0
  const {maxStake}=quote(first.price,catalog[target][1],s.rules)
- const body={target,ids:[first.id],odds:8000,extra:maxStake-first.price}
+ const body={last:0,target,ids:[first.id],odds:8000,extra:maxStake-first.price}
  assert.equal(sample(new Uint8Array([255,255,255,255]),10000),null)
  assert.equal(failure(3,[3,1,1,1]),6)
  assert.equal(refund(149,2),2.98)
@@ -84,17 +84,21 @@ try{
  await api('upgrade',{...body,odds:8001},409)
  const {state:t,result}=await api('upgrade',body)
  assert.equal(result.win,result.roll<8000)
- assert.equal(t.player.balance,s.player.balance-body.extra+result.cashback)
+ assert.equal(t.player.balance,Math.round((s.player.balance-body.extra+result.cashback+result.rebate)*300)/300)
  assert(!t.inventory.some(x=>x.id===first.id))
  assert.equal(t.inventory.length,s.inventory.length-1+Number(result.win))
  await api('upgrade',body,409)
  const third=s.inventory[2]
- const two={ids:[second.id,third.id],extra:0,target:1,odds:quote(second.price+third.price,s.items[1].price,s.rules).odds}
+ assert.equal(result.slot,1)
+ const two={last:t.events[0].id,ids:[second.id,third.id],extra:0,target:1,odds:quote(second.price+third.price,s.items[1].price,s.rules).odds}
  const batch=await api('upgrade',two)
  assert.equal(batch.result.sources.length,2)
- const buy=await api('buy',{item:0})
+ const purchase={item:0,last:batch.state.events[0].id}
+ const buy=await api('buy',purchase)
+ await api('buy',purchase,409)
+ assert.equal(buy.state.player.rounds,2)
  const sell=await api('sell',{id:buy.result.received})
- assert.equal(sell.state.player.balance,Math.round((t.player.balance+batch.result.cashback)*300)/300)
+ assert.equal(sell.state.player.balance,Math.round((t.player.balance+batch.result.cashback+batch.result.rebate)*300)/300)
  await api('sell',{id:buy.result.received},409)
  await api('daily',{rev:0},409)
  const daily=await api('daily')
@@ -114,10 +118,17 @@ try{
  await api('admin/settings',{cap:75,rate:90,daily:150,chances:[10,25,50,75]})
  await api('buy',{item:1},409)
  await api('admin/item',{item:1,name:'Test',price:33,enabled:false,rev:2})
- await api('buy',{item:1,rev:3},400)
- await api('admin/balance',{owner:1,delta:200})
- await api('admin/grant',{owner:1,item:4})
- await api('admin/code',{code:'AIR300',amount:300,enabled:true})
+ const afterEdit=(await api('state')).state
+ const unchanged=afterEdit.inventory.filter(x=>x.item===1)
+ for(const x of unchanged)assert.equal(x.price,catalog[1][1])
+ await api('buy',{item:1,rev:3,last:afterEdit.events[0].id},400)
+ const top={owner:1,delta:200,last:afterEdit.events[0].id}
+ const credited=await api('admin/balance',top)
+ await api('admin/balance',top,409)
+ const grant={owner:1,item:4,last:credited.state.events[0].id}
+ await api('admin/grant',grant)
+ await api('admin/grant',grant,409)
+ await api('admin/code',{code:'AIR300',amount:300,enabled:true,maxUses:1})
  await api('code',{code:'air300'})
  await api('code',{code:'air300'},400)
  await api('logout')
@@ -126,16 +137,22 @@ try{
  const other=await api('state')
  assert.notEqual(other.state.player.id,s.player.id)
  assert.equal(other.state.events.length,0)
+ await api('code',{code:'AIR300'},400)
  const cash={ids:[],extra:100,target:3,odds:quote(100,203,other.state.rules).odds,last:0,rev:3}
  const spent=await api('upgrade',cash)
- assert.equal(spent.state.player.balance,2400+spent.result.cashback)
+ assert.equal(spent.state.player.balance,spent.result.win?2400:2500)
  await api('upgrade',cash,409)
  await api('player-login',{password:'wrong'},401)
  const asPlayer=await api('player-login',{password:readFileSync(dir+'/northfox.txt','utf8').trim()})
  assert.equal(asPlayer.state.player.id,1)
  assert.equal(asPlayer.state.admin,undefined)
  const guest=await api('player-logout')
- assert.notEqual(guest.state.player.id,1)
+ assert.equal(guest.state.player.id,other.state.player.id)
+ assert.equal(guest.state.player.rounds,1)
+ assert.equal(guest.state.player.balance,spent.state.player.balance)
+ jar={}
+ const clean=await api('state')
+ assert.equal(clean.state.player.rounds,0)
  const firstRun=await api('takeoff',{stake:100,last:0})
  const baseFlight=firstRun.state.flight
  assert(baseFlight.commitment&&!baseFlight.stop&&!baseFlight.salt)
@@ -144,7 +161,9 @@ try{
  const f1=await api('advance',baseFlight)
  await api('advance',baseFlight,409)
  const exit=await api('land',f1.state.flight)
- assert.equal(exit.state.player.balance,2425)
+ assert.equal(baseFlight.slot,1)
+ assert.equal(exit.result.rebate,75)
+ assert.equal(exit.state.player.balance,2500)
  await api('land',f1.state.flight,409)
  let recent=exit.state.events[0].id
  const stops=new Set()
@@ -172,7 +191,9 @@ try{
  await api('admin/settings',{cashback:101},400)
  await api('admin/settings',{extraChance:101},400)
  await api('admin/settings',{extraDaily:-1},400)
- const next=await api('admin/settings',{cashback:3,weights:[1,2,3,4],rates:[0,54,60,70,90,120,190,300]})
+ await api('admin/settings',{cashback:11},400)
+ await api('admin/settings',{weights:[1,2,3,4],rates:[0,54,60,70,90,120,190,300]},400)
+ const next=await api('admin/settings',{cashback:3,weights:[1,2,3,4],rates:[0,54,60,70,90,110,140,240]})
  assert.equal(next.state.flight.rates[1],25)
  const advanced=await api('advance',launch.state.flight)
  assert.equal((await api('land',advanced.state.flight)).result.payout,25)
@@ -196,5 +217,17 @@ try{
  const activity=await api('admin/activity',{...a,rev})
  assert.deepEqual(activity.state.rules.activity,a)
  assert.deepEqual((await api('admin/settings',{radar:93})).state.rules.activity,a)
+ const own=(await api('state')).state.inventory[0]
+ const changed=await api('admin/item',{item:own.item,price:own.price+500,name:'Price snapshot',rev,enabled:true})
+ assert.equal(changed.state.inventory.find(x=>x.id===own.id).price,own.price)
+ const sold=await api('sell',{id:own.id,rev})
+ assert.equal(sold.state.events[0].amount,own.price)
+ assert.equal(sold.state.player.rounds,3)
+ const ownerLogin=await api('player-login',{password:readFileSync(dir+'/northfox.txt','utf8').trim()})
+ assert.equal(ownerLogin.state.admin,undefined)
+ assert.equal(ownerLogin.state.player.rounds,2)
+ const returned=await api('player-logout')
+ assert.equal(returned.state.player.id,clean.state.player.id)
+ assert.equal(returned.state.player.rounds,3)
  console.log('OK:',count,'API responses,',catalog.length,'assets, 9991 price boundaries; flight stops',Array.from(stops))
 }finally{child?.kill()}

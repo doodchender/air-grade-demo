@@ -1,5 +1,5 @@
 import {echo,validArray} from './economy.mjs'
-import {dailyPrize,quote,upgradeResult,refund,message,sample,cargo,sum,failure} from './math.mjs'
+import {withWelcome,dailyPrize,quote,upgradeResult,refund,message,sample,cargo,sum,failure} from './math.mjs'
 const bytes=t=>new TextEncoder().encode(t)
 export async function verify(d){
  if(![1,2].includes(d.version??1))return false
@@ -18,6 +18,9 @@ export async function verify(d){
   if(![d.daily,d.extraDaily,d.extraChance].every(Number.isInteger)||d.daily<1||d.daily>100000||d.extraDaily<0||d.extraDaily>100000||d.extraChance<0||d.extraChance>100)return false
   const calculated=dailyPrize(d.proof,d)
   return d.version===2&&d.payout===calculated.payout&&d.extra===calculated.extra
+ }
+ if(d.slot!==undefined||d.rebate!==undefined){
+  if(!Number.isInteger(d.slot)||d.slot<0||d.slot>3||withWelcome(d,d.slot).rebate!==d.rebate)return false
  }
  if(mode==='radar'){
   if(!validArray(d.centers))return false

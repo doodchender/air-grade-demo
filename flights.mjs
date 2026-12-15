@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto'
-import {cargo,rates,weights,failure,sum} from './public/math.mjs'
+import {withWelcome,addCoins,cargo,rates,weights,failure,sum} from './public/math.mjs'
 
 // The caller serializes all mutations with the same transaction as the wallet.
-export function flights({db,fair,rules,one,run,check,credit,integer,log}){
+export function flights({db,fair,rules,one,run,check,credit,integer,reserve}){
  db.exec(`CREATE TABLE IF NOT EXISTS flights(
    owner INTEGER PRIMARY KEY, flight TEXT UNIQUE, stake INTEGER, step INTEGER,
    stop INTEGER, salt TEXT, commitment TEXT)`)
@@ -12,8 +12,8 @@ export function flights({db,fair,rules,one,run,check,credit,integer,log}){
   const row=one('SELECT * FROM flights WHERE owner=?',id)
   if(!row)return null
   const {flight,stake,step,commitment}=row
-  const {rates,weights,proof,version=1}=decode(row)
-  return {version,flight,stake,step,commitment,rates,weights,nonce:proof?.nonce,client:proof?.client}
+  const {rates,weights,proof,slot=0,version=1}=decode(row)
+  return {slot,version,flight,stake,step,commitment,rates,weights,nonce:proof?.nonce,client:proof?.client}
  }
  function handle(id,op,b){
   const current=one('SELECT * FROM flights WHERE owner=?',id)
@@ -24,9 +24,9 @@ export function flights({db,fair,rules,one,run,check,credit,integer,log}){
    const {stake}=b,flight=randomUUID()
    const {rates,weights,rev}=rules()
    const proof=fair.draw(id,b,'flight',sum(weights)),{commitment}=proof
-   const stop=failure(proof.ticket,weights)
-   run('INSERT INTO flights VALUES (?,?,?,0,?,?,?,?)',id,flight,stake,stop,null,commitment,JSON.stringify({version:2,proof,rates,weights,rev}))
-   credit(id,-stake,'takeoff',{flight,stake,commitment,rates,weights,nonce:proof.nonce,client:proof.client})
+   const stop=failure(proof.ticket,weights),slot=reserve(id)
+   run('INSERT INTO flights VALUES (?,?,?,0,?,?,?,?)',id,flight,stake,stop,null,commitment,JSON.stringify({slot,version:2,proof,rates,weights,rev}))
+   credit(id,-stake,'takeoff',{slot,flight,stake,commitment,rates,weights,nonce:proof.nonce,client:proof.client})
    return {step:0}
   }
   check(current && b.flight===current.flight && b.step===current.step,'Статус рейса уже изменился',409)
@@ -40,9 +40,10 @@ export function flights({db,fair,rules,one,run,check,credit,integer,log}){
   }
   const round=decode(current)
   const payout=lost?0:cargo(stake,step,round.rates,round.version??1)
-  const result={...round,flight,commitment,salt,stake,stop,step,payout,lost}
+  const details={...round,flight,commitment,salt,stake,stop,step,payout,lost}
+  const result=round.slot===undefined?details:withWelcome(details,round.slot)
   run('DELETE FROM flights WHERE owner=?',id)
-  credit(id,payout,lost?'crash':'delivery',result)
+  credit(id,addCoins(payout,result.rebate??0),lost?'crash':'delivery',result)
   return result
  }
  return {active,handle}

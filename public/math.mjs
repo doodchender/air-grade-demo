@@ -45,3 +45,15 @@ export function dailyPrize(proof,{daily,extraDaily,extraChance}){
  const extra=proof.ticket<extraChance?extraDaily:0
  return {version:2,proof,daily,extraDaily,extraChance,extra,payout:daily+extra}
 }
+// One shared sequence per demo profile. Never pay more than the uncovered loss.
+export function welcomeUnits(slot,bet,pay){
+ const loss=Math.max(0,bet-pay)
+ if(slot===1)return Math.min(30000,loss)
+ if(slot===2||slot===3)return Math.min(15000,Math.floor(loss/2))
+ return 0
+}
+export function withWelcome(d,slot){
+ const paid=d.win===undefined?d.payout:d.win?d.price:d.cashback
+ const rebate=coins(welcomeUnits(slot,units(d.stake),units(paid)))
+ return {...d,slot,rebate}
+}

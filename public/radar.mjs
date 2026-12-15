@@ -1,3 +1,4 @@
+import {withWelcome,addCoins} from './math.mjs'
 import {covers,signalPay,distribution,presets,economics} from './economy.mjs'
 const number=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})
 const code=n=>String(n+1).padStart(2,'0')
@@ -37,7 +38,7 @@ function dial(c,stats){
  <text x="200" y="207" fill="#b4ffe1" id="coverage">${12-stats.counts[0]}/12</text>
  </svg>`
 }
-export const radarState={centers:[0,2,7],active:0,stake:500}
+export const radarState={centers:[0,4,8],active:0,stake:100}
 export function tune(action,n){
  if(action==='antenna')radarState.active=n
  if(action==='sector'){
@@ -46,7 +47,7 @@ export function tune(action,n){
  }
  if(action==='pattern'){radarState.centers=[...presets[n]];radarState.active=0}
 }
-export const radarHelp='<p>Выберите антенну A, B или C и нажмите на сектор. Каждая антенна ловит сигнал в выбранном секторе и двух соседних. Цветные дуги показывают покрытие.</p><p>Маяк с равной вероятностью появляется в одном из 12 секторов. Совпадение нескольких антенн увеличивает выплату. Промах даёт ноль. Суммы в таблице уже включают вход.</p>'
+export const radarHelp='<p>Выберите антенну A, B или C и нажмите на сектор. Каждая антенна ловит сигнал в выбранном секторе и двух соседних. Цветные дуги показывают покрытие.</p><p>Маяк с равной вероятностью появляется в одном из 12 секторов. Совпадение нескольких антенн увеличивает выплату. При промахе действует только доступная стартовая защита. Суммы в таблице уже включают вход.</p>'
 export const names=['Охват','Баланс','Фокус','В точку']
 export function radarView(s,cost,btn,icon,events){
  const {centers:c,active,stake}=radarState
@@ -62,7 +63,7 @@ export function radarView(s,cost,btn,icon,events){
  <div class="schemes">${names.map((n,i)=>btn('pattern-'+i,n,'','aria-pressed="'+(c.join()===presets[i].join())+'"')).join('')}</div>
  <div class="oddsRows">${stats.counts.map((v,i)=>`<div class="${!v?'absent':''}"><span>${['Промах','1 антенна','2 антенны','3 антенны'][i]}</span><span>${number(v/12*100)}%</span><b data-pay="${i}"></b></div>`).join('')}</div>
  <form data-form="radar"><label>Вход в монетах<input name="signal" type="number" min="10" max="10000" inputmode="numeric" value="${stake}" required></label>
- <div class="row"><small>Средняя выплата</small><span id="mean"></span></div>
+ <div class="row"><small>Средняя выплата ${s.player.rounds<3?'с защитой':''}</small><span id="mean"></span></div>
  <button class="primary" id="seek">${icon('target')} Найти сигнал</button></form>
  </div></div>
  ${recent.length?'<h2>Последние сигналы</h2>'+events(recent):''}</section>`
@@ -71,11 +72,16 @@ export function updatePay(s,cost){
  const {stake,centers}=radarState
  const ok=Number.isInteger(stake)&&stake>=10&&stake<=10000
  const stats=distribution(centers,stake,s.rules.radar)
+ const slot=s.player.rounds<3?s.player.rounds+1:0
+ const pay=i=>{
+  const payout=signalPay(stake,s.rules.radar,i)
+  return addCoins(payout,withWelcome({stake,payout},slot).rebate)
+ }
  for(const el of document.querySelectorAll('[data-pay]')){
   const index=Number(el.dataset.pay)
-  el.innerHTML=ok&&stats.counts[index]?cost(signalPay(stake,s.rules.radar,index)):'—'
+  el.innerHTML=ok&&stats.counts[index]?cost(pay(index)):'—'
  }
- document.querySelector('#mean').innerHTML=ok?cost(+stats.expected.toFixed(2)):'—'
+ document.querySelector('#mean').innerHTML=ok?cost(+(stats.counts.reduce((n,k,i)=>n+k*pay(i),0)/12).toFixed(2)):'—'
  document.querySelector('#seek').disabled=!ok||stake>s.player.balance
  if(ok&&stake>s.player.balance)document.querySelector('#mean').textContent='Недостаточно монет'
 }

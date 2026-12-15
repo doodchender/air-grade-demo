@@ -1,5 +1,5 @@
 import {dailyDefaults,monteCarlo,baseline,activityAt,settledStats} from './public/operations.mjs'
-import {dailyPrize,upgradeResult,cargo} from './public/math.mjs'
+import {withWelcome,dailyPrize,upgradeResult,cargo} from './public/math.mjs'
 import assert from 'node:assert/strict'
 import {distribution,economics,presets} from './public/economy.mjs'
 import {demoStore} from './portable.mjs'
@@ -41,7 +41,10 @@ const send=async(path,data)=>{
 for(const centers of presets){
  const balance=state.player.balance
  const r=await send('radar',{stake:500,centers})
- assert.equal(state.player.balance,balance-500+620*r.hits)
+ assert.equal(state.player.balance,balance-500+620*r.hits+r.rebate)
+ assert.equal(r.slot,[1,2,3,0][presets.indexOf(centers)])
+ assert.equal(r.rebate,r.hits||!r.slot?0:r.slot===1?100:50)
+ assert(!await verify({...r,rebate:r.rebate+1}))
  assert(!await verify({...r,payout:r.payout+1}))
 }
 await assert.rejects(send('radar',{stake:100,centers:[0,1,13]}))
@@ -105,20 +108,30 @@ assert.equal(migrated.rules.extraDaily,3)
 assert.equal(migrated.player.balance,state.player.balance)
 assert.equal(migrated.player.claimed,state.player.claimed)
 assert.equal((await local('state')).state.rules.rev,migrated.rules.rev)
+for(const slot of [1,2,3,0]){
+ for(const stake of [1,10,75,100,9999,1000000]){
+  for(const payout of [0,stake*.02,stake*.95,stake,stake*3]){
+   const {rebate}=withWelcome({stake,payout},slot)
+   assert(rebate>=0&&rebate<=Math.max(0,stake-payout)+1e-8)
+   assert(rebate<=(slot===1?100:slot?50:0))
+  }
+ }
+}
 const model=await monteCarlo({...conf,...dailyDefaults})
-assert.equal(model.summary.bonus.avg,24000)
+assert.equal(model.summary.bonus.avg-model.summary.rebates.avg,24000)
+assert(model.summary.rebates.avg>0&&model.summary.rebates.avg<20000)
 assert.equal(model.summary.claims.avg,3000)
 assert.equal(model.budget.maxDaily,8)
 assert(model.summary.net.p01>0)
 assert(Math.abs(model.summary.up.avg+model.summary.down.avg+model.summary.even.avg-100)<1e-8)
 const normal=await monteCarlo({...conf,...dailyDefaults},{...baseline,full:0,runs:100})
-assert(Math.abs(normal.summary.bonus.avg-16800)<100)
+assert(Math.abs(normal.summary.bonus.avg-normal.summary.rebates.avg-16800)<100)
 assert.equal(normal.summary.claims.avg,3000)
 assert(Math.abs(model.summary.gross.avg/model.summary.volume.avg*100-model.margin)<.1)
 const zero=await monteCarlo({...conf,daily:250},{...baseline,runs:100,deposit:0,topup:0,claim:0,cost:0})
 assert.equal(zero.summary.volume.avg,0)
 assert.equal(zero.summary.net.avg,0)
-const sure=await monteCarlo({...conf,daily:250},{...baseline,mixed:0,deposit:100,keep:0,days:1,rounds:1,gift:50,air:100,upgrade:0,claim:0,step:4,runs:100,fee:10,cost:100})
+const sure=await monteCarlo({...conf,daily:250},{...baseline,mixed:0,newcomers:0,deposit:100,keep:0,days:1,rounds:1,gift:50,air:100,upgrade:0,claim:0,step:4,runs:100,fee:10,cost:100})
 assert.equal(sure.summary.net.avg,-6050)
 await assert.rejects(monteCarlo(conf,{...baseline,air:60}))
 const doc=readFileSync('dist/AIR-GRADE.html','utf8')
@@ -154,4 +167,30 @@ assert.match(get('#model').innerHTML,/24,7/)
 ctx.location.hash='#/'
 runInNewContext('render()',ctx)
 assert.match(get('#grid1').innerHTML,/data:image/)
+await local('reset')
+ctx.location.hash='#/radar'
+await runInNewContext('init()',ctx)
+assert.match(get('main').innerHTML,/Стартовая защита · 1\/3/)
+assert.equal(runInNewContext('radarState.stake',ctx),100)
+ctx.location.hash='#/'
+runInNewContext('render()',ctx)
+assert.match(get('#hint').textContent,/93 мон/)
+assert(runInNewContext('quote(base(),item(target).price,S.rules).odds',ctx)>7000)
+await runInNewContext(`(async()=>{
+ const start=(await request('takeoff',{stake:100,...S.fair,client})).state
+ adopt(start)
+ const ping=await request('radar',{stake:100,centers:[0,4,8],...S.fair,client})
+ if(ping.result.slot!==2)throw Error('Shared counter')
+ adopt(ping.state)
+ const move=await request('advance',S.flight)
+ adopt(move.state)
+ const landed=await request('land',S.flight)
+ if(landed.result.slot!==1||landed.result.rebate!==75||!await verify(landed.result))throw Error('Flight protection')
+ adopt(landed.state)
+ const third=await request('upgrade',{ids:selected,target,extra:0,...S.fair,client,odds:quote(base(),item(target).price,S.rules).odds})
+ if(third.result.slot!==3||!await verify(third.result))throw Error('Upgrade protection')
+ adopt(third.state)
+ render()
+})()`,ctx)
+assert.doesNotMatch(get('main').innerHTML,/Стартовая защита ·/)
 console.log('OK: 1728 layouts, 4 preset payouts, offline radar, upgrade, flight, inventory, proofs, embedded HTML, calculator, Monte Carlo, feed, concurrency')

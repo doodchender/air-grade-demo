@@ -1,8 +1,8 @@
-import {dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
+import {checkPayouts,dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
 import {validArray,echo} from './public/economy.mjs'
 import {fairness} from './fair.mjs'
 import {rarities,tiers} from './rarity.mjs'
-import {dailyPrize,rates,weights,upgradeResult,addCoins} from './public/math.mjs'
+import {withWelcome,dailyPrize,rates,weights,upgradeResult,addCoins} from './public/math.mjs'
 import {flights} from './flights.mjs'
 import { createServer } from 'node:http'
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
@@ -57,26 +57,42 @@ if(JSON.parse(previous.extras).extraDaily===undefined){
  run('UPDATE settings SET daily=?,extras=?,rev=rev+? WHERE id=1',bonus.daily,JSON.stringify({...JSON.parse(previous.extras),extraDaily,extraChance}),Number(original))
 }
 catalog.forEach(([name,price,tone],i)=>run('INSERT OR IGNORE INTO items(id,name,price,tone,enabled) VALUES (?,?,?,?,1)',i,name,price,tone))
-db.exec('COMMIT')
+if(!one("SELECT name FROM pragma_table_info('codes') WHERE name='max_uses'")){
+ db.exec('ALTER TABLE codes ADD COLUMN max_uses INTEGER NOT NULL DEFAULT 100')
+}
+if(!one("SELECT name FROM pragma_table_info('inventory') WHERE name='issue_price'")){
+ db.exec('ALTER TABLE inventory ADD COLUMN issue_price INTEGER; UPDATE inventory SET issue_price=(SELECT price FROM items WHERE items.id=inventory.item)')
+}
+if(!one("SELECT name FROM pragma_table_info('players') WHERE name='rounds'")){
+ db.exec(`ALTER TABLE players ADD COLUMN rounds INTEGER NOT NULL DEFAULT 0;
+ UPDATE players SET rounds=min(3,(SELECT count(*) FROM events WHERE events.owner=players.id AND kind IN ('win','loss','takeoff','radar')))`)
+}
 const token=()=>randomBytes(24).toString('hex')
 const rules=()=>{
  const {extras,...row}=one('SELECT * FROM settings')
  return {activity:activityDefaults,radar:93,...row,...JSON.parse(extras)}
 }
-const inventory=id=>all('SELECT inventory.id,item,price FROM inventory JOIN items ON items.id=item WHERE owner=? ORDER BY inventory.id',id)
-const add=(id,item)=>run('INSERT INTO inventory(owner,item) VALUES (?,?)',id,item).lastInsertRowid
+const inventory=id=>all('SELECT inventory.id,item,issue_price AS price FROM inventory WHERE owner=? ORDER BY inventory.id',id)
+const add=(id,item)=>run('INSERT INTO inventory(owner,item,issue_price) SELECT ?,id,price FROM items WHERE id=?',id,item).lastInsertRowid
+if(!one('SELECT id FROM players WHERE id=1')){
+ run("INSERT INTO players(id,token,name,balance,claimed) VALUES (1,?,'NorthFox',100000,0)",token())
+ for(const item of starter)add(1,item)
+}
+db.exec('COMMIT')
+const reserve=id=>one('UPDATE players SET rounds=rounds+1 WHERE id=? AND rounds<3 RETURNING rounds',id)?.rounds??0
+const latest=id=>one('SELECT coalesce(max(id),0) last FROM events WHERE owner=?',id).last
 const log=(owner,kind,amount,details={})=>run('INSERT INTO events(owner,ts,kind,amount,details) VALUES (?,?,?,?,?)',owner,Date.now(),kind,amount,JSON.stringify(details))
 const check=(ok,message='Проверьте введённые данные',status=400)=>{if(!ok) throw Object.assign(Error(message),{status})}
 const integer=(n,min=0,max=1000000)=>Number.isSafeInteger(n)&&n>=min&&n<=max
 function credit(id,delta,kind,details) {
   const row=one('SELECT balance FROM players WHERE id=?',id)
   const balance=row&&addCoins(row.balance,delta)
-  check(row&&balance>=0&&balance<=100000000,'Проверьте баланс')
+  check(row&&balance>=0&&Number.isSafeInteger(Math.round(balance*300))&&(kind!=='balance'||balance<=100000000),'Проверьте баланс')
   run('UPDATE players SET balance=? WHERE id=?',balance,id)
   log(id,kind,delta,details)
 }
 const fair=fairness({db,run,one,check})
-const flightService=flights({db,fair,rules,one,run,check,credit,integer,log})
+const flightService=flights({db,fair,rules,one,run,check,credit,integer,reserve})
 function settle(now) {
   for(const {period,ends} of all('SELECT DISTINCT period,ends FROM draws WHERE ends<=?',now)){
     const entries=all('SELECT owner FROM draws WHERE period=? AND ends=?',period,ends)
@@ -102,16 +118,22 @@ function history(where,...params){
 }
 function snapshot(id,admin,now,knownRev) {
   const config=rules()
-  const state={starterValue:starter.reduce((v,i)=>v+one('SELECT price FROM items WHERE id=?',i).price,0),fair:fair.preview(id),tiers,player:one('SELECT id,name,balance,claimed FROM players WHERE id=?',id),flight:flightService.active(id),rules:config,items:knownRev===config.rev?undefined:all('SELECT * FROM items ORDER BY id').map(x=>({...x,grade:x.rarity||rarities[x.id].grade,source:x.rarity?'Администратор':rarities[x.id].source,game:catalog[x.id][3],file:catalog[x.id][4]})),inventory:inventory(id),events:history('WHERE owner=?',id),draws:draws(id,now),
+  const state={starterValue:starter.reduce((v,i)=>v+one('SELECT price FROM items WHERE id=?',i).price,0),fair:fair.preview(id),tiers,player:one('SELECT id,name,balance,claimed,rounds FROM players WHERE id=?',id),flight:flightService.active(id),rules:config,items:knownRev===config.rev?undefined:all('SELECT * FROM items ORDER BY id').map(x=>({...x,grade:x.rarity||rarities[x.id].grade,source:x.rarity?'Администратор':rarities[x.id].source,game:catalog[x.id][3],file:catalog[x.id][4]})),inventory:inventory(id),events:history('WHERE owner=?',id),draws:draws(id,now),
     now}
-  if(admin)state.admin={players:all('SELECT id,name,balance,(SELECT COUNT(*) FROM inventory WHERE owner=players.id) count FROM players ORDER BY id DESC'),events:history(''),codes:all('SELECT code,amount,enabled,(SELECT COUNT(*) FROM used WHERE used.code=codes.code) count FROM codes')}
+  if(admin)state.admin={players:all('SELECT id,name,balance,(SELECT coalesce(max(id),0) FROM events WHERE owner=players.id) last,(SELECT COUNT(*) FROM inventory WHERE owner=players.id) count FROM players ORDER BY id DESC'),events:history(''),codes:all('SELECT code,amount,enabled,max_uses AS maxUses,(SELECT COUNT(*) FROM used WHERE used.code=codes.code) count FROM codes')}
   return state
 }
 function action(path,b,id,now,admin) {
   const s=rules()
+  if(path==='/api/takeoff'||path==='/api/upgrade')checkPayouts(s,check,path.slice(5))
   if(path.startsWith('/api/admin/')) check(admin,'Войдите в панель',403)
   if(['/api/daily','/api/radar','/api/takeoff','/api/buy','/api/upgrade','/api/sell','/api/admin/item','/api/admin/settings','/api/admin/activity'].includes(path))
     check(b.rev===s.rev,'Настройки или цены изменились. Проверьте новый расчёт.',409)
+  if(['/api/buy','/api/upgrade'].includes(path))check(b.last===latest(id),'Баланс изменился, проверьте сумму',409)
+  if(['/api/admin/grant','/api/admin/balance'].includes(path)){
+    check(integer(b.owner,1)&&one('SELECT id FROM players WHERE id=?',b.owner))
+    check(b.last===latest(b.owner),'Счёт игрока изменился. Проверьте сумму и предметы.',409)
+  }
   switch(path){
     case '/api/takeoff':case '/api/advance':case '/api/land':
       return flightService.handle(id,path.slice(5),b)
@@ -126,17 +148,13 @@ function action(path,b,id,now,admin) {
       check(stake<=one('SELECT balance FROM players WHERE id=?',id).balance,'Недостаточно монет')
       check(b.last===(one('SELECT max(id) last FROM events WHERE owner=?',id).last||0),'Баланс изменился',409)
       const proof=fair.draw(id,b,'radar',12)
-      const result={version:2,stake,centers,radar:s.radar,proof,...echo(centers,proof.ticket,stake,s.radar)}
-      credit(id,addCoins(result.payout,-stake),'radar',result)
+      const result=withWelcome({version:2,stake,centers,radar:s.radar,proof,...echo(centers,proof.ticket,stake,s.radar)},reserve(id))
+      credit(id,addCoins(addCoins(result.payout,result.rebate),-stake),'radar',result)
       return result
     }
     case '/api/upgrade':{
       check(Array.isArray(b.ids)&&b.ids.length<=6&&integer(b.extra)&&integer(b.target))
-      if(!b.ids.length){
-        check(b.extra>0,'Выберите скин или укажите сумму')
-        const latest=one('SELECT max(id) last FROM events WHERE owner=?',id).last||0
-        check(b.last===latest,'Баланс изменился, проверьте сумму',409)
-      }
+      if(!b.ids.length)check(b.extra>0,'Выберите скин или укажите сумму')
       const inv=inventory(id).filter(x=>b.ids.includes(x.id))
       check(inv.length===b.ids.length,'Инвентарь уже изменился',409)
       const target=one('SELECT * FROM items WHERE id=? AND enabled=1',b.target)
@@ -147,9 +165,9 @@ function action(path,b,id,now,admin) {
       check(odds===b.odds,'Шанс изменился, проверьте расчёт',409)
       check(b.extra<=one('SELECT balance FROM players WHERE id=?',id).balance,'Проверьте баланс')
       const proof=fair.draw(id,b,'upgrade',size)
-      const result={...upgradeResult(proof,stake,target.price,s),extra:b.extra,rev:s.rev,item:b.target,sources:inv.map(x=>x.item)}
+      const result=withWelcome({...upgradeResult(proof,stake,target.price,s),extra:b.extra,rev:s.rev,item:b.target,sources:inv.map(x=>x.item)},reserve(id))
       const {win,cashback}=result
-      credit(id,addCoins(cashback,-b.extra),win?'win':'loss',result)
+      credit(id,addCoins(addCoins(cashback,result.rebate),-b.extra),win?'win':'loss',result)
       for(const row of inv)run('DELETE FROM inventory WHERE id=? AND owner=?',row.id,id)
       if(win) result.received=add(id,b.target)
       return result
@@ -184,8 +202,9 @@ function action(path,b,id,now,admin) {
     case '/api/code':{
       check(typeof b.code==='string')
       const code=b.code.trim().toUpperCase()
-      const promo=one('SELECT amount FROM codes WHERE code=? AND enabled=1',code)
+      const promo=one('SELECT amount,max_uses FROM codes WHERE code=? AND enabled=1',code)
       check(promo,'Промокод недействителен')
+      check(one('SELECT COUNT(*) n FROM used WHERE code=?',code).n<promo.max_uses,'Лимит промокода исчерпан')
       check(run('INSERT OR IGNORE INTO used VALUES (?,?)',code,id).changes,'Промокод уже использован')
       credit(id,promo.amount,'code',{code})
       break
@@ -221,14 +240,15 @@ function action(path,b,id,now,admin) {
       break
     case '/api/admin/code':
       check(typeof b.code==='string'&&/^[A-Z0-9_-]{3,24}$/.test(b.code)&&integer(b.amount,1)&&typeof b.enabled==='boolean')
-      run('INSERT INTO codes VALUES (?,?,?) ON CONFLICT(code) DO UPDATE SET enabled=excluded.enabled,amount=excluded.amount',b.code,b.amount,+b.enabled)
+      check(integer(b.maxUses,1,100000),'Укажите общий лимит активаций')
+      run('INSERT INTO codes(code,amount,enabled,max_uses) VALUES (?,?,?,?) ON CONFLICT(code) DO UPDATE SET enabled=excluded.enabled,amount=excluded.amount,max_uses=excluded.max_uses',b.code,b.amount,+b.enabled,b.maxUses)
       break
     default:check(false,'Не найдено',404)
   }
 }
 
 const sessions=new Map()
-let failures=[]
+let failures=[],guestStarts=[]
 const mime={html:'text/html; charset=utf-8',css:'text/css',mjs:'text/javascript',woff2:'font/woff2',png:'image/png',webp:'image/webp'}
 export async function handleRequest(req,res){
   res.setHeader('X-Content-Type-Options','nosniff')
@@ -251,12 +271,12 @@ export async function handleRequest(req,res){
     for await(const part of req){raw+=part; check(raw.length<8192)}
     let b
     try {b=JSON.parse(raw)}catch{check(false)}
-    check(b && typeof b==='object')
+    check(b && typeof b==='object'&&!Array.isArray(b))
     const cookies=Object.fromEntries((req.headers.cookie||'').split('; ').map(x=>x.split('=')))
     const set=(name,value,age)=>res.appendHeader('Set-Cookie',name+'='+value+'; Path=/; SameSite=Strict; HttpOnly; Max-Age='+age)
     const now=Date.now()
-    for(const [key,expiry] of sessions)if(expiry<=now)sessions.delete(key)
-    let admin=sessions.has(cookies.airadmin)
+    for(const [key,session] of sessions)if(session.expiry<=now)sessions.delete(key)
+    let admin=!!cookies.airplayer&&sessions.get(cookies.airadmin)?.player===cookies.airplayer
     let endpoint=path
     let playerLogin=false
     if(path==='/api/login'||path==='/api/player-login'){
@@ -270,7 +290,9 @@ export async function handleRequest(req,res){
       }
       if(!playerLogin){
         const key=token()
-        sessions.set(key,now+8*3600000);set('airadmin',key,28800)
+        check(cookies.airplayer&&one('SELECT id FROM players WHERE token=?',cookies.airplayer),'Обновите страницу',409)
+        sessions.delete(cookies.airadmin)
+        sessions.set(key,{expiry:now+8*3600000,player:cookies.airplayer});set('airadmin',key,28800)
         admin=true
       }
       endpoint='/api/state'
@@ -281,19 +303,34 @@ export async function handleRequest(req,res){
     }
     db.exec('BEGIN IMMEDIATE')
     let id=one('SELECT id FROM players WHERE token=?',cookies.airplayer||'')?.id
+    if(id>1&&cookies.airguest!==cookies.airplayer)set('airguest',cookies.airplayer,31536000)
     if(playerLogin){
-      const owner=one('SELECT token FROM players WHERE id=1')
-      if(owner){id=1;set('airplayer',owner.token,31536000)}
-    }else if(path==='/api/player-logout'){
       sessions.delete(cookies.airadmin);set('airadmin','',0)
-      admin=false;id=undefined;endpoint='/api/state'
+      admin=false;id=1
+      const fresh=token()
+      run('UPDATE players SET token=? WHERE id=1',fresh)
+      set('airplayer',fresh,31536000)
+    }else if(path==='/api/player-logout'){
+      if(id===1){
+        run('UPDATE players SET token=? WHERE id=1',token())
+        id=undefined
+      }
+      sessions.delete(cookies.airadmin);set('airadmin','',0)
+      admin=false;endpoint='/api/state'
+    }
+    if(!id&&endpoint==='/api/state'){
+      id=one('SELECT id FROM players WHERE token=? AND id>1',cookies.airguest||'')?.id
+      if(id)set('airplayer',cookies.airguest,31536000)
     }
     if(!id){
       check(endpoint==='/api/state','Обновите страницу',409)
+      guestStarts=guestStarts.filter(t=>now-t<60000)
+      check(guestStarts.length<12,'Слишком много новых гостевых профилей. Повторите через минуту.',429)
+      guestStarts.push(now)
       const key=token()
-      id=run("INSERT INTO players(token,name,balance,claimed) VALUES (?,'NorthFox',2500,0)",key).lastInsertRowid
-      if(id>1)run("UPDATE players SET name=? WHERE id=?",'Игрок '+id,id)
-      else run('UPDATE players SET balance=100000 WHERE id=1')
+      set('airguest',key,31536000)
+      id=run("INSERT INTO players(token,name,balance,claimed) VALUES (?,'Гость',2500,0)",key).lastInsertRowid
+      run("UPDATE players SET name=? WHERE id=?",'Игрок '+id,id)
       for(const item of starter)add(id,item)
       set('airplayer',key,31536000)
     }

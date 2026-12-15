@@ -145,3 +145,14 @@
 .wheel{container-type:inline-size}
 .readout strong:is([data-length="6"],[data-length="7"]){font-size:15cqw}
 .readout strong:is([data-length="8"],[data-length="9"],[data-length="10"]){font-size:11.5cqw;letter-spacing:-.4px}
+.welcome{margin:12px var(--pad) 0;color:#d4e4ec;background:#1a292b;border-left:3px solid #78dcc0;padding:11px 15px}
+.welcome summary{display:flex;gap:12px;align-items:center;cursor:pointer;font-size:13px;flex-wrap:wrap}
+.welcome summary:after{content:'Правила ⌄';margin-left:auto;color:#adc2cb}
+.welcome summary b,.welcome svg,.welcomeResult{color:#8ce4c5}
+.welcome p,.welcomeResult{font-size:13px;line-height:1.55;max-width:86ch}
+@media(max-width:600px){
+ .welcome{margin:8px 10px 0;padding:9px 10px}
+ .welcome summary{gap:5px;font-size:12px}
+ .welcome summary span{order:3;flex-basis:100%}
+ .welcomeResult{font-size:12px}
+}
