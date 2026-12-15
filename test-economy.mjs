@@ -1,3 +1,5 @@
+import {monteCarlo,baseline,activityAt,settledStats} from './public/operations.mjs'
+import {upgradeResult,cargo} from './public/math.mjs'
 import assert from 'node:assert/strict'
 import {distribution,economics,presets} from './public/economy.mjs'
 import {demoStore} from './portable.mjs'
@@ -15,7 +17,7 @@ for(let n=0;n<1728;n++){
  assert(d.chance>=.25&&d.chance<=.75)
  for(const stake of [10,101,9999]){
   const expected=distribution(c,stake,93).expected
-  assert(expected<=stake*.93+1e-8&&expected>=stake*.93-1)
+  assert(Math.abs(expected-stake*.93)<1e-8)
  }
 }
 assert.deepEqual(presets.map(c=>distribution(c,500,93).counts),[[3,9,0,0],[4,7,1,0],[7,2,2,1],[9,0,0,3]])
@@ -52,6 +54,48 @@ await send('sell',{id:bought.received})
 assert.equal(state.inventory.length,starter.length+Number(state.events.find(e=>e.details.odds).details.win))
 const persisted=await local('state')
 assert.equal(persisted.state.player.balance,state.player.balance)
+assert.equal(cargo(11,1),2.75)
+assert.equal(cargo(11,1,conf.rates,1),2)
+const tiny=quote(1,1000000,conf)
+assert.equal(tiny.threshold,94)
+assert.equal(tiny.size,100000000)
+for(const ticket of [93,94])assert.equal(upgradeResult({ticket},1,1000000,conf).win,ticket===93)
+const concurrent={last:state.events[0].id,...state.fair,client:'same',stake:11,centers:[0,1,2]}
+const both=await Promise.allSettled([local('radar',concurrent),local('radar',concurrent)])
+assert.equal(both.filter(x=>x.status==='fulfilled').length,1)
+assert.equal(both.find(x=>x.status==='rejected').reason.status,409)
+state=(await local('state')).state
+const first=state.events[0].details
+assert(await verify(first))
+assert(await verify({...first,version:1,payout:Math.floor(first.payout)}))
+const a={feed:true,online:true,min:5,max:20,seconds:4}
+await assert.rejects(send('admin/activity',{...a,min:21}))
+await send('admin/activity',a)
+const previous=JSON.stringify(state)
+for(let t=0;t<100;t++){
+ const v=activityAt(4000*t,state.rules,[{enabled:1,id:0,price:200}])
+ assert(v.count>=5&&v.count<=20)
+ assert.equal(v.rows.length,8)
+ assert.deepEqual(v.rows.slice(0,7),activityAt(4000*(t+1),state.rules,[{enabled:1,id:0,price:200}]).rows.slice(1))
+}
+assert.equal(JSON.stringify(state),previous)
+assert.equal(settledStats(state.events).reduce((n,r)=>n+r.rounds,0),7)
+await send('takeoff',{stake:11})
+await send('admin/settings',{...state.rules,rates:[0,31,...rates.slice(2)]})
+assert.deepEqual(state.rules.activity,a)
+assert.equal(state.flight.rates[1],25)
+await send('advance',state.flight)
+assert.equal((await send('land',state.flight)).payout,2.75)
+const model=await monteCarlo({...conf,daily:250})
+assert.equal(model.summary.net.avg,40469.792)
+assert.equal(model.summary.outgoing.avg,99689.2145)
+assert(Math.abs(model.summary.gross.avg/model.summary.volume.avg*100-model.margin)<.1)
+const zero=await monteCarlo({...conf,daily:250},{...baseline,runs:100,deposit:0,topup:0,claim:0})
+assert.equal(zero.summary.volume.avg,0)
+assert.equal(zero.summary.net.avg,0)
+const sure=await monteCarlo({...conf,daily:250},{...baseline,deposit:100,keep:0,days:1,rounds:1,gift:50,air:100,upgrade:0,claim:0,step:4,runs:100,fee:10,cost:100})
+assert.equal(sure.summary.net.avg,-6050)
+await assert.rejects(monteCarlo(conf,{...baseline,air:60}))
 const doc=readFileSync('dist/AIR-GRADE.html','utf8')
 assert(!/admin\.txt|[A-Z]:\\Users|src="https?:|href="https?:/.test(doc))
 const script=doc.split('<script type="module">')[1].split('</script>')[0]
@@ -60,18 +104,27 @@ function get(q){
  if(!elements.has(q))elements.set(q,{innerHTML:'',insertAdjacentHTML(_p,h){this.innerHTML+=h},style:{setProperty(){}},setAttribute(){}})
  return elements.get(q)
 }
-const ctx={localStorage:store,crypto,TextEncoder,console,window:{addEventListener(){}},location:{hash:''},document:{body:get('body'),addEventListener(){},getElementById:id=>({value:({simStake:500,simPrice:1000,simLayout:0,simStep:7})[id]}),querySelector:get,querySelectorAll:()=>[]},setInterval(){}}
+const ctx={setTimeout,localStorage:store,crypto,TextEncoder,console,window:{addEventListener(){}},location:{hash:''},document:{body:get('body'),addEventListener(){},getElementById:id=>({value:({simStake:500,simPrice:1000,simLayout:0,simStep:7})[id]}),querySelector:get,querySelectorAll:()=>[]},setInterval(){}}
 runInNewContext(script,ctx)
 await new Promise(r=>setTimeout(r,150))
 assert.match(get('main').innerHTML,/class="scope"/)
 assert.match(get('header').innerHTML,/NorthFox/)
 ctx.location.hash='#/admin'
 runInNewContext('render()',ctx)
+assert.match(get('main').innerHTML,/Монте-Карло/)
+assert.match(get('#airStream').innerHTML,/Симуляция/)
+const submit={}
+ctx.testForm={isConnected:true,querySelector:()=>submit,querySelectorAll:()=>[submit]}
+await runInNewContext('simulateMonth(testForm,{...baseline,runs:100,users:5})',ctx)
+assert.match(get('#monthReport').innerHTML,/Выводы за месяц/)
+assert.equal(submit.disabled,false)
+runInNewContext('tab=1;render()',ctx)
+assert.match(get('main').innerHTML,/Завершённые раунды/)
+runInNewContext('tab=3;render()',ctx)
+assert.match(get('main').innerHTML,/Показывать онлайн/)
+runInNewContext('tab=4;render()',ctx)
 assert.match(get('#model').innerHTML,/24,7/)
 ctx.location.hash='#/'
 runInNewContext('render()',ctx)
 assert.match(get('#grid1').innerHTML,/data:image/)
-console.log('OK: 1728 layouts, 4 preset payouts, offline radar, upgrade, flight, inventory, proofs, embedded HTML, calculator')
-
-
-
+console.log('OK: 1728 layouts, 4 preset payouts, offline radar, upgrade, flight, inventory, proofs, embedded HTML, calculator, Monte Carlo, feed, concurrency')

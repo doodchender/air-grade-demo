@@ -1,4 +1,4 @@
-import {covers,distribution,presets,economics} from './economy.mjs'
+import {covers,signalPay,distribution,presets,economics} from './economy.mjs'
 const number=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})
 const code=n=>String(n+1).padStart(2,'0')
 const colors=['#73edc0','#ffba64','#92bfff']
@@ -73,7 +73,7 @@ export function updatePay(s,cost){
  const stats=distribution(centers,stake,s.rules.radar)
  for(const el of document.querySelectorAll('[data-pay]')){
   const index=Number(el.dataset.pay)
-  el.innerHTML=ok&&stats.counts[index]?cost(Math.floor(stake*s.rules.radar*index/75)):'—'
+  el.innerHTML=ok&&stats.counts[index]?cost(signalPay(stake,s.rules.radar,index)):'—'
  }
  document.querySelector('#mean').innerHTML=ok?cost(+stats.expected.toFixed(2)):'—'
  document.querySelector('#seek').disabled=!ok||stake>s.player.balance
@@ -96,8 +96,8 @@ export function calculator(){
  <label>Забрать груз после участка<select id="simStep">${range(7).map(i=>'<option>'+(7-i)+'</option>').join('')}</select></label>
  <label>Пеленг<select id="simLayout">${names.map((n,i)=>'<option value="'+i+'">'+n+'</option>').join('')}</select></label>
  </div><div id="model"></div>
- <p>Прибыль площадки = вход − средняя выплата. Маржа = прибыль / вход. Средняя выплата учитывает нулевые исходы, округление, стоимость предмета и кешбэк. Это модель в монетах до бонусов и других расходов. Для одного раунда результат может отличаться.</p>
- <details><summary>Формулы расчёта</summary><p>Апгрейд. Средняя выплата = шанс × цена цели + (1 − шанс) × кешбэк. В формуле шанс берётся как доля от 0 до 1.</p><p>Аирдроп. Средняя выплата = выплата на выбранном участке × доля исходов, в которых отказ происходит позже.</p><p>Пеленг. Для каждого сектора выплата = вход × коэффициент в процентах × число антенн / 75 с округлением вниз. Сложите 12 выплат и разделите на 12.</p></details></section>`
+ <p>Прибыль площадки = вход − средняя выплата. Маржа = прибыль / вход. Средняя выплата учитывает нулевые исходы, стоимость предмета и кешбэк. Это модель в монетах до бонусов и других расходов. Для одного раунда результат может отличаться.</p>
+ <details><summary>Формулы расчёта</summary><p>Апгрейд. Средняя выплата = шанс × цена цели + (1 − шанс) × кешбэк. В формуле шанс берётся как доля от 0 до 1.</p><p>Аирдроп. Средняя выплата = выплата на выбранном участке × доля исходов, в которых отказ происходит позже.</p><p>Пеленг. Для каждого сектора выплата = вход × коэффициент в процентах × число антенн / 75. Сложите 12 выплат и разделите на 12.</p></details></section>`
 }
 export function compute(s){
  const node=document.querySelector('#model')

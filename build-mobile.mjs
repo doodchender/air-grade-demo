@@ -5,16 +5,16 @@ import {rarities} from './rarity.mjs'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 const read=f=>readFileSync(f,'utf8').replaceAll('\r','')
 const items=catalog.map(([name,price,tone,game,file],id)=>({name,price,tone,game,file,id,enabled:1,...rarities[id]}))
-const files=['public/math','public/economy','public/sky','public/metal','public/check','public/radar','portable']
+const files=['public/math','public/economy','public/operations','public/sky','public/metal','public/check','public/radar','portable']
 const flatten=src=>src.replace(/^import .*$/gm,'').replace(/^export /gm,'')
 const modules=files.map(f=>flatten(read(f+'.mjs'))).join('\n')
 const app=flatten(read('public/app.mjs'))
  .replace(/const route=.*\n/,"const route=()=>location.hash.slice(1)||'/radar'\n")
- .replace(/async function request[^]*?(?=function adopt)/,'async function request(path="state",data={}){return local(path,data)}\n')
+ .replace(/async function request[^]*?(?=function adopt)/,'async function request(path="state",data={}){return local(path,{last:S?.events[0]?.id||0,rev:S?.rules.rev,...data})}\n')
  .replaceAll("href=\"/","href=\"#/").replace('href="${url}"','href="#${url}"')
- .replace(/\}else if\(route\(\)==='\/account'\)[^]*?(?= else if\(route\(\)==='\/rewards'\))/, "}else if(route()==='/admin'){$('main').innerHTML='<section class=page>'+calculator()+'</section>';compute(S)}\n")
+ .replace(/\}else if\(route\(\)==='\/account'\)[^]*?(?= else if\(route\(\)==='\/rewards'\))/, "}else if(route()==='/admin')demoAdmin()\n")
  .replace(/<a class="link" href="#\/account".*?<\/a>/g,'')
- .replaceAll('Админ-панель','Прибыль').replace('Профиль и админка','Профиль и расчёты')
+ .replaceAll('Админ-панель','Демо-админка').replace('Профиль и админка','Профиль и админка')
  .replace('Пополнить баланс также можно через админ-панель.','Прогресс сохраняется в этом браузере.')
  .replace(/ <form data-form="code".*?<\/form>/,'')
  .replace(/function rewards\(\)[^]*?(?=async function send)/,`function rewards(){
@@ -22,7 +22,7 @@ const app=flatten(read('public/app.mjs'))
  }
  `)
  .replace("  case 'rules':",`  case 'resetdemo':modal('Начать заново?',btn('confirmreset','Сбросить баланс и историю','primary')+btn('close','Отмена'));break
-  case 'confirmreset':storage.removeItem('air-portable-v1');location.reload();break
+  case 'confirmreset':local('reset').then(()=>location.reload()).catch(e=>toast(e.message));break
   case 'rules':`)
  .replaceAll("air-proof-","portable-proof-").replaceAll("air-client","portable-client")
  .replaceAll('localStorage','storage')
@@ -60,4 +60,3 @@ const client="const images="+JSON.stringify(icons)+";const asset=file=>images[fi
 mkdirSync('dist',{recursive:true})
 writeFileSync('dist/AIR-GRADE.html',header+'<style>'+sheet+'</style>'+body+'<script type="module">'+client.replaceAll('</script','<\\/script')+'</script></body></html>')
 console.log('Portable build:',items.length,'items')
-

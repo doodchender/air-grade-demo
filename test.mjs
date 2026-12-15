@@ -56,7 +56,7 @@ try{
  assert.equal(s.player.balance,100000)
  assert.equal(s.admin,undefined)
  assert.equal(quote(100,200,s.rules).odds,4700)
- assert.equal(quote(100,300,s.rules).odds,3133)
+ assert.equal(quote(100,300,s.rules).odds,940000/300)
  for(let p=10;p<=10000;p++){
   const {maxStake}=quote(1,p,s.rules)
   assert.equal(quote(maxStake,p,s.rules).odds,8000)
@@ -69,6 +69,7 @@ try{
  }
  assert.equal((await transport(origin+'/data/admin.txt')).status,404)
  await api('admin/settings',{},403)
+ await api('admin/activity',{},403)
  await api('login',{password:'wrong'},401)
  const [first,second]=s.inventory
  const target=0
@@ -76,7 +77,7 @@ try{
  const body={target,ids:[first.id],odds:8000,extra:maxStake-first.price}
  assert.equal(sample(new Uint8Array([255,255,255,255]),10000),null)
  assert.equal(failure(3,[3,1,1,1]),6)
- assert.equal(refund(149,2),2)
+ assert.equal(refund(149,2),2.98)
  await api('upgrade',{...body,commitment:'wrong'},409)
  await api('upgrade',{...body,extra:body.extra+1},400)
  await api('upgrade',{...body,ids:[first.id,first.id]},409)
@@ -93,7 +94,7 @@ try{
  assert.equal(batch.result.sources.length,2)
  const buy=await api('buy',{item:0})
  const sell=await api('sell',{id:buy.result.received})
- assert.equal(sell.state.player.balance,t.player.balance+batch.result.cashback)
+ assert.equal(sell.state.player.balance,Math.round((t.player.balance+batch.result.cashback)*300)/300)
  await api('sell',{id:buy.result.received},409)
  await api('daily')
  await api('daily',{},400)
@@ -185,6 +186,10 @@ try{
  await api('radar',scanBody,409)
  await api('admin/settings',{radar:1000},400)
  assert.equal((await api('admin/settings',{radar:90})).state.rules.radar,90)
+ const a={min:4,max:80,online:false,feed:true,seconds:12}
+ await api('admin/activity',{...a,rev,seconds:1},400)
+ const activity=await api('admin/activity',{...a,rev})
+ assert.deepEqual(activity.state.rules.activity,a)
+ assert.deepEqual((await api('admin/settings',{radar:93})).state.rules.activity,a)
  console.log('OK:',count,'API responses,',catalog.length,'assets, 9991 price boundaries; flight stops',Array.from(stops))
 }finally{child?.kill()}
-

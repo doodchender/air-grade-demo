@@ -68,7 +68,8 @@ export async function spin(result,fast,audio){
  const win=result.win
  wheel.classList.add(win?'won':'failed')
  label.textContent=win?'Успех':'Неудача'
- total.textContent=(result.roll/100).toFixed(2)+'%'
+ total.textContent=(result.roll/100).toLocaleString('ru-RU',{maximumFractionDigits:result.roll<1?6:3})+'%'
+ total.setAttribute('data-length',total.textContent.length)
  arena.querySelector('#factor').textContent='Выпало'
  if(win){
    ;[392,494,587,784].forEach((n,i)=>tone(audio,n,.035,.43,i*.066))
@@ -88,4 +89,3 @@ export async function spin(result,fast,audio){
  }
  await wait(reduced?20:fast?215:825)
 }
-

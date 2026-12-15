@@ -1,7 +1,8 @@
+import {validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
 import {validArray,echo} from './public/economy.mjs'
 import {fairness} from './fair.mjs'
 import {rarities,tiers} from './rarity.mjs'
-import {rates,weights,refund} from './public/math.mjs'
+import {rates,weights,upgradeResult,addCoins} from './public/math.mjs'
 import {flights} from './flights.mjs'
 import { createServer } from 'node:http'
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
@@ -52,7 +53,7 @@ db.exec('COMMIT')
 const token=()=>randomBytes(24).toString('hex')
 const rules=()=>{
  const {extras,...row}=one('SELECT * FROM settings')
- return {radar:93,...row,...JSON.parse(extras)}
+ return {activity:activityDefaults,radar:93,...row,...JSON.parse(extras)}
 }
 const inventory=id=>all('SELECT inventory.id,item,price FROM inventory JOIN items ON items.id=item WHERE owner=? ORDER BY inventory.id',id)
 const add=(id,item)=>run('INSERT INTO inventory(owner,item) VALUES (?,?)',id,item).lastInsertRowid
@@ -60,7 +61,10 @@ const log=(owner,kind,amount,details={})=>run('INSERT INTO events(owner,ts,kind,
 const check=(ok,message='Проверьте введённые данные',status=400)=>{if(!ok) throw Object.assign(Error(message),{status})}
 const integer=(n,min=0,max=1000000)=>Number.isSafeInteger(n)&&n>=min&&n<=max
 function credit(id,delta,kind,details) {
-  check(run('UPDATE players SET balance=balance+? WHERE id=? AND balance+? BETWEEN 0 AND 100000000',delta,id,delta).changes,'Проверьте баланс')
+  const row=one('SELECT balance FROM players WHERE id=?',id)
+  const balance=row&&addCoins(row.balance,delta)
+  check(row&&balance>=0&&balance<=100000000,'Проверьте баланс')
+  run('UPDATE players SET balance=? WHERE id=?',balance,id)
   log(id,kind,delta,details)
 }
 const fair=fairness({db,run,one,check})
@@ -90,7 +94,7 @@ function history(where,...params){
 }
 function snapshot(id,admin,now,knownRev) {
   const config=rules()
-  const state={fair:fair.preview(id),tiers,player:one('SELECT id,name,balance,claimed FROM players WHERE id=?',id),flight:flightService.active(id),rules:config,items:knownRev===config.rev?undefined:all('SELECT * FROM items ORDER BY id').map(x=>({...x,grade:x.rarity||rarities[x.id].grade,source:x.rarity?'Администратор':rarities[x.id].source,game:catalog[x.id][3],file:catalog[x.id][4]})),inventory:inventory(id),events:history('WHERE owner=?',id),draws:draws(id,now),
+  const state={starterValue:starter.reduce((v,i)=>v+one('SELECT price FROM items WHERE id=?',i).price,0),fair:fair.preview(id),tiers,player:one('SELECT id,name,balance,claimed FROM players WHERE id=?',id),flight:flightService.active(id),rules:config,items:knownRev===config.rev?undefined:all('SELECT * FROM items ORDER BY id').map(x=>({...x,grade:x.rarity||rarities[x.id].grade,source:x.rarity?'Администратор':rarities[x.id].source,game:catalog[x.id][3],file:catalog[x.id][4]})),inventory:inventory(id),events:history('WHERE owner=?',id),draws:draws(id,now),
     now}
   if(admin)state.admin={players:all('SELECT id,name,balance,(SELECT COUNT(*) FROM inventory WHERE owner=players.id) count FROM players ORDER BY id DESC'),events:history(''),codes:all('SELECT code,amount,enabled,(SELECT COUNT(*) FROM used WHERE used.code=codes.code) count FROM codes')}
   return state
@@ -98,7 +102,7 @@ function snapshot(id,admin,now,knownRev) {
 function action(path,b,id,now,admin) {
   const s=rules()
   if(path.startsWith('/api/admin/')) check(admin,'Войдите в панель',403)
-  if(['/api/radar','/api/takeoff','/api/buy','/api/upgrade','/api/sell','/api/admin/item','/api/admin/settings'].includes(path))
+  if(['/api/radar','/api/takeoff','/api/buy','/api/upgrade','/api/sell','/api/admin/item','/api/admin/settings','/api/admin/activity'].includes(path))
     check(b.rev===s.rev,'Настройки или цены изменились. Проверьте новый расчёт.',409)
   switch(path){
     case '/api/takeoff':case '/api/advance':case '/api/land':
@@ -114,8 +118,8 @@ function action(path,b,id,now,admin) {
       check(stake<=one('SELECT balance FROM players WHERE id=?',id).balance,'Недостаточно монет')
       check(b.last===(one('SELECT max(id) last FROM events WHERE owner=?',id).last||0),'Баланс изменился',409)
       const proof=fair.draw(id,b,'radar',12)
-      const result={stake,centers,radar:s.radar,proof,...echo(centers,proof.ticket,stake,s.radar)}
-      credit(id,result.payout-stake,'radar',result)
+      const result={version:2,stake,centers,radar:s.radar,proof,...echo(centers,proof.ticket,stake,s.radar)}
+      credit(id,addCoins(result.payout,-stake),'radar',result)
       return result
     }
     case '/api/upgrade':{
@@ -130,14 +134,14 @@ function action(path,b,id,now,admin) {
       const target=one('SELECT * FROM items WHERE id=? AND enabled=1',b.target)
       check(target,'Цель недоступна')
       const stake=inv.reduce((n,x)=>n+x.price,b.extra)
-      const {valid,odds}=quote(stake,target.price,s)
+      const {valid,odds,size}=quote(stake,target.price,s)
       check(valid,'Выберите более дорогую цель или уменьшите сумму')
       check(odds===b.odds,'Шанс изменился, проверьте расчёт',409)
       check(b.extra<=one('SELECT balance FROM players WHERE id=?',id).balance,'Проверьте баланс')
-      const proof=fair.draw(id,b,'upgrade',10000),roll=proof.ticket,win=roll<odds
-      const cashback=win?0:refund(stake,s.cashback)
-      const result={proof,cashback,extra:b.extra,rate:s.rate,cap:s.cap,percent:s.cashback,rev:s.rev,stake,odds,roll,win,item:b.target,price:target.price,sources:inv.map(x=>x.item)}
-      credit(id,cashback-b.extra,win?'win':'loss',result)
+      const proof=fair.draw(id,b,'upgrade',size)
+      const result={...upgradeResult(proof,stake,target.price,s),extra:b.extra,rev:s.rev,item:b.target,sources:inv.map(x=>x.item)}
+      const {win,cashback}=result
+      credit(id,addCoins(cashback,-b.extra),win?'win':'loss',result)
       for(const row of inv)run('DELETE FROM inventory WHERE id=? AND owner=?',row.id,id)
       if(win) result.received=add(id,b.target)
       return result
@@ -176,18 +180,15 @@ function action(path,b,id,now,admin) {
       credit(id,promo.amount,'code',{code})
       break
     }
+    case '/api/admin/activity':{
+      const activity=validateActivity(b,check)
+      run("UPDATE settings SET extras=json_set(extras,'$.activity',json(?)),rev=rev+1",JSON.stringify(activity))
+      log(id,'settings',0,{activity})
+      break
+    }
     case '/api/admin/settings':
-      check(integer(b.rate,50,100)&&integer(b.cap,1,95)&&b.cap<b.rate&&integer(b.daily,1,100000),'Лимит должен быть меньше коэффициента. Проверьте значения.')
       {
-       const {cashback,chances,multipliers,rates,weights}=b
-       const ordered=(arr,max,test)=>Array.isArray(arr)&&arr.length>0&&arr.length<=max&&arr.every((x,i)=>test(x)&&(!i||x>arr[i-1]))
-       check(integer(cashback,0,100),'Кешбэк от 0 до 100%')
-       check(ordered(chances,5,x=>integer(x,1,b.cap)),'Укажите до 5 шансов по возрастанию в пределах лимита')
-       check(ordered(multipliers,5,x=>typeof x==='number'&&x>1&&x<=100&&Number(x.toFixed(2))===x),'До 5 множителей по возрастанию от 1,01 до 100')
-       check(Array.isArray(weights)&&weights.length===4&&weights.every(x=>integer(x,1,1000)),'Укажите четыре веса от 1 до 1000')
-       check(ordered(rates,8,x=>integer(x,0,10000))&&rates.length===8&&rates[0]===0,'Семь возрастающих выплат до 100×')
-       check(integer(b.radar,76,100),'Коэффициент Пеленга от 76 до 100%')
-       const extras={cashback,chances,multipliers,rates,weights,radar:b.radar}
+       const extras={...validateSettings(b,check),activity:s.activity}
        run('UPDATE settings SET cap=?,rate=?,daily=?,extras=?,rev=rev+1',b.cap,b.rate,b.daily,JSON.stringify(extras))
        log(id,'settings',0,{cap:b.cap,rate:b.rate,daily:b.daily,...extras})
       }

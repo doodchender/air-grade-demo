@@ -12,8 +12,8 @@ export function flights({db,fair,rules,one,run,check,credit,integer,log}){
   const row=one('SELECT * FROM flights WHERE owner=?',id)
   if(!row)return null
   const {flight,stake,step,commitment}=row
-  const {rates,weights,proof}=decode(row)
-  return {flight,stake,step,commitment,rates,weights,nonce:proof?.nonce,client:proof?.client}
+  const {rates,weights,proof,version=1}=decode(row)
+  return {version,flight,stake,step,commitment,rates,weights,nonce:proof?.nonce,client:proof?.client}
  }
  function handle(id,op,b){
   const current=one('SELECT * FROM flights WHERE owner=?',id)
@@ -25,7 +25,7 @@ export function flights({db,fair,rules,one,run,check,credit,integer,log}){
    const {rates,weights,rev}=rules()
    const proof=fair.draw(id,b,'flight',sum(weights)),{commitment}=proof
    const stop=failure(proof.ticket,weights)
-   run('INSERT INTO flights VALUES (?,?,?,0,?,?,?,?)',id,flight,stake,stop,null,commitment,JSON.stringify({proof,rates,weights,rev}))
+   run('INSERT INTO flights VALUES (?,?,?,0,?,?,?,?)',id,flight,stake,stop,null,commitment,JSON.stringify({version:2,proof,rates,weights,rev}))
    credit(id,-stake,'takeoff',{flight,stake,commitment,rates,weights,nonce:proof.nonce,client:proof.client})
    return {step:0}
   }
@@ -39,7 +39,7 @@ export function flights({db,fair,rules,one,run,check,credit,integer,log}){
    return {step}
   }
   const round=decode(current)
-  const payout=lost?0:cargo(stake,step,round.rates)
+  const payout=lost?0:cargo(stake,step,round.rates,round.version??1)
   const result={...round,flight,commitment,salt,stake,stop,step,payout,lost}
   run('DELETE FROM flights WHERE owner=?',id)
   credit(id,payout,lost?'crash':'delivery',result)
