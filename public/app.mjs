@@ -113,12 +113,12 @@ function receipt(d,owner=S.player.id){
  <p>Хеш до старта</p><code>${p.commitment}</code>
  <p>Секрет сервера</p><code>${p.secret}</code>
  <p>Сообщение HMAC-SHA256</p><code>${esc(message(p.mode,p.client,p.nonce,0))}</code>
- <p>${p.mode==='radar'?'Сектор '+(p.ticket+1)+' · Направления '+d.centers.map(i=>i+1).join(' / ')+' · Вход '+d.stake+' · Коэффициент '+d.radar+'% · Выплата '+d.payout:p.mode==='flight'?'Веса '+d.weights.join(' / ')+' · Выпал номер '+p.ticket+' · Точка отказа '+d.stop:'Выпало '+p.ticket+' из 0–'+((d.size??10000)-1)+' · Для победы нужно меньше '+(d.threshold??d.odds)+'. Коэффициент '+d.rate+'% · Предел '+d.cap+'% · Кешбэк '+d.percent+'%'} </p>
+ <p>${p.mode==='daily'?'Бонус '+d.daily+' · Доплата '+d.extraDaily+' при билете ниже '+d.extraChance+' · Выпал '+p.ticket+' из 0–99 · Итого '+d.payout:p.mode==='radar'?'Сектор '+(p.ticket+1)+' · Направления '+d.centers.map(i=>i+1).join(' / ')+' · Вход '+d.stake+' · Коэффициент '+d.radar+'% · Выплата '+d.payout:p.mode==='flight'?'Веса '+d.weights.join(' / ')+' · Выпал номер '+p.ticket+' · Точка отказа '+d.stop:'Выпало '+p.ticket+' из 0–'+((d.size??10000)-1)+' · Для победы нужно меньше '+(d.threshold??d.odds)+'. Коэффициент '+d.rate+'% · Предел '+d.cap+'% · Кешбэк '+d.percent+'%'} </p>
  ${btn('checkround','Пересчитать в браузере','','data-proof="'+details+'"')}</details>`
 }
 function terms(d){
  const {nonce,client,mode,commitment}=d.proof
- const config=mode==='radar'?[d.centers,d.radar]:mode==='flight'?[d.rates,d.weights]:[d.item,d.price,d.cap,d.rate,d.percent]
+ const config=mode==='daily'?[d.daily,d.extraDaily,d.extraChance]:mode==='radar'?[d.centers,d.radar]:mode==='flight'?[d.rates,d.weights]:[d.item,d.price,d.cap,d.rate,d.percent]
  return JSON.stringify([nonce,client,mode,commitment,d.stake,...config])
 }
 async function checkRound(button){
@@ -169,6 +169,7 @@ function overview(){
 }
 let scenario={...baseline},lastModel=null
 function scenarioForm(){
+ const pickMode=(k,a,b)=>`<select name="${k}"><option value="1" ${scenario[k]?'selected':''}>${a}</option><option value="0" ${scenario[k]?'':'selected'}>${b}</option></select>`
  const titles={users:'Активность',deposit:'Баланс и вывод',upgrade:'Режимы',runs:'Расчёт'}
  let fields=''
  for(const [k,l,,min,max] of scenarioFields){
@@ -176,20 +177,27 @@ function scenarioForm(){
   fields+=`<label>${l}<input type="number" name="${k}" min="${min}" max="${max}" value="${scenario[k]}" required></label>`
  }
  return `<form class="box tuning" data-form="simulation"><h2>Монте-Карло · один месяц</h2>
- <p>Все суммы в виртуальных монетах. Взносы и выводы условные. В демо нет платежей. Настройки игр и бонус ${num(S.rules.daily)} взяты из сохранённых правил.</p>
+ <p>Все суммы в виртуальных монетах. Взносы и выводы условные. В демо нет платежей. За каждые 24 часа доступно ${num(S.rules.daily)} мон. и ещё ${num(S.rules.extraDaily)} с шансом ${S.rules.extraChance}%. Суммы меняются в настройках.</p>
  <div class="row"><button type="button" data-a="basecase">Базовый сценарий</button><button type="button" data-a="guestcase">Старт гостя</button></div>
+ <div class="fields"><label>Состав игроков${pickMode('mixed','Разные профили','Одинаковый план')}</label><label>Доплата при получении${pickMode('full','Всегда максимум','По шансу из настроек')}</label></div>
  ${fields}</div>
- <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Каждый активный день игрок может забрать бонус. Если денег на вход не хватает, он довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня выводит всё сверх заданного остатка.</p>
- <p>Предметы сразу продаются по номиналу. Цена цели расчётная. В Аирдропе все выходят на выбранном участке. Остальные раунды относятся к Пеленгу с равновероятным выбором из четырёх схем. Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
+ <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Бонус доступен все 30 дней, включая дни без игры. Для проверки максимальных расходов выберите «Всегда максимум» и 100% получений. Если денег на вход не хватает, он довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня выводит всё сверх заданного остатка.</p>
+ <p>Предметы сразу продаются по номиналу. Цена цели расчётная. При одинаковом плане все выходят на выбранном участке и используют случайные схемы Пеленга.</p>
+ <p>В смешанной модели 10% только получают бонус без взносов. Ещё 30% играют половину раундов с выходом не позже 4-го участка и схемой «Охват». 45% играют по плану со схемой «Баланс», 15% играют вдвое чаще со схемой «В точку». Профиль выбирается случайно на месяц. Исход определяется правилами конкретного раунда.</p><p> Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
  <button class="primary" type="submit">Рассчитать месяц</button>
  <div id="monthReport" aria-live="polite">${lastModel?.rev===S.rules.rev?lastModel.html:''}</div></form>`
 }
-function monthReport({summary:m,margin,lossPercent},c){
+function monthReport({summary:m,margin,lossPercent,positivePercent,budget,cohorts},c){
  const fmt=v=>num(+v.toFixed(2))
- const threshold=100*(m.gross.avg-c.gift*c.users-m.costs.avg)/(c.days*c.users*S.rules.daily)
+ const cap=Math.max(0,Math.ceil(budget.p01)-1)
  return `<h2>${num(c.users)} игроков · ${num(c.runs)} прогонов</h2>
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
- <p>Теоретическая маржа раундов ${num(+margin.toFixed(4))}%. Убыточных месяцев в выборке ${fmt(lossPercent)}%. При таком же обороте и расходах ${threshold<0?'расходы превышают игровой доход ещё до ежедневных бонусов.':'порог окупаемости по частоте получения бонуса около '+fmt(threshold)+'% игровых дней.'}</p>
+ <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В худшем 1% месяцев результат не превышал ${fmt(m.net.p01)} мон.</p>
+ <h3>Бюджет на 30 дней</h3>
+ <p>При максимуме ${num(budget.maxDaily)} мон. на человека в день общая сумма выдач ограничена ${num(budget.expense)} мон. за месяц для этой группы. Средняя точка безубыточности при ежедневной выдаче всем составляет ${fmt(budget.mean)} мон. на игрока в день.</p>
+ <p>${cap?'По нижнему 1-му процентилю бюджета ориентир до '+num(cap)+' мон. в день.':'Даже без ежедневной выдачи в нижнем 1% прогонов нет запаса.'} Оценка сохраняет оборот и расходы текущего прогона. После изменения бонуса повторите расчёт. Прибыль не гарантирована.</p>
+ ${reportTable(['Профиль','Игроков','В плюсе','Итог на игрока'],cohorts.map(g=>[g.name,fmt(g.players),fmt(g.positive),fmt(g.delta)]))}
+ <p>Итог игрока учитывает все выводы, остаток и личные взносы. В результат площадки дополнительно входят её расходы.</p>
  ${reportTable(['За месяц','Среднее','5%','Медиана','95%'],Object.entries(indicators).map(([k,l])=>[l,...['avg','p05','median','p95'].map(p=>fmt(m[k][p]))]))}
  <p>В 90% центральных исходов показатель лежит между столбцами 5% и 95%. Границы считаются для каждой строки отдельно. Игрок в плюсе, если выводы и остаток превышают его взносы.</p>
  <p>Результат = взносы − выводы − остатки − расходы. Вывод при полном закрытии включает все остатки. В расчёте нет комиссии за гипотетическое закрытие. Это сценарий поведения, фактические показатели могут отличаться.</p>`
@@ -198,7 +206,7 @@ async function simulateMonth(form,b){
  const report=$('#monthReport'),submit=form.querySelector('[type=submit]')
  const c=Object.fromEntries(Object.entries(b).map(([k,v])=>[k,+v]))
  submit.disabled=true
- for(const input of form.querySelectorAll('input,button[type=button]'))input.disabled=true
+ for(const input of form.querySelectorAll('input,select,button[type=button]'))input.disabled=true
  lastModel=null
  try{
   const result=await monteCarlo(S.rules,c,async(done,runs)=>{
@@ -211,7 +219,7 @@ async function simulateMonth(form,b){
   lastModel={rev:S.rules.rev,html:monthReport(result,c)}
   report.innerHTML=lastModel.html
  }catch(e){report.textContent=e.message}
- finally{for(const input of form.querySelectorAll('input,button'))input.disabled=false}
+ finally{for(const input of form.querySelectorAll('input,select,button'))input.disabled=false}
 }
 function demoAdmin(){
  const pages=[scenarioForm,overview,settingsForm,activityForm,calculator]
@@ -225,8 +233,11 @@ function settingsForm(){
  const s=S.rules
  const field=(title,key,value,min,max,step=1)=>`<label>${title}<input type="number" name="${key}" ${key==="radar"&&S.oldVersion?"disabled":""} value="${value}" min="${min}" max="${max}" step="${step}" required></label>`
  return `<form class="box tuning" data-form="settings">
+ <h2>Ежедневный бонус</h2><div class="fields">
+ ${field('Гарантировано','daily',s.daily,1,100000)}${field('Доплата','extraDaily',s.extraDaily,0,100000)}${field('Шанс доплаты, %','extraChance',s.extraChance,0,100)}</div>
+ <output id="bonusCost"></output>
  <h2>Апгрейд</h2><div class="fields">
- ${field('Макс. шанс, %','cap',s.cap,1,95)}${field('Коэффициент, %','rate',s.rate,50,100)}${field('Кешбэк при проигрыше, %','cashback',s.cashback,0,100)}${field('Ежедневный бонус','daily',s.daily,1,100000)}</div>
+ ${field('Макс. шанс, %','cap',s.cap,1,95)}${field('Коэффициент, %','rate',s.rate,50,100)}${field('Кешбэк при проигрыше, %','cashback',s.cashback,0,100)}</div>
  <div class="fields"><label>Быстрые шансы, %<input required name="chances" value="${s.chances.join(' ')}"></label><label>Множители цены<input required name="multipliers" value="${s.multipliers.map(num).join(' ')}"></label></div>
  <p>До пяти значений в строке, через пробел по возрастанию. Шансы не выше лимита. Коэффициент должен быть больше лимита. Дробные выплаты сохраняются на балансе.</p>
  <h2>Пеленг</h2><div class="fields">${field(S.oldVersion?'Коэффициент в демо, %':'Коэффициент выплаты, %','radar',s.radar,76,100)}</div>
@@ -240,6 +251,8 @@ function forecast(){
  const out=$('#forecast')
  if(!out)return
  const b=new FormData(out.closest('form')),w=[0,1,2,3].map(i=>+b.get('w'+i))
+ const daily=+b.get('daily'),extra=+b.get('extraDaily'),chance=+b.get('extraChance')
+ $('#bonusCost').textContent='Средняя выплата '+num(daily+extra*chance/100)+' мон. · На 100 игроков за 30 дней в среднем '+num(3000*(daily+extra*chance/100))+', максимум '+num(3000*(daily+(chance?extra:0)))+' мон.'
  const expected=Array.from({length:7},(_,i)=>+b.get('r'+i)*100*w.slice(Math.max(0,i-3)).reduce((x,y)=>x+y,0)/w.reduce((x,y)=>x+y,0))
  const best=Math.max(...expected)
  const upper=+b.get('rate')+Number(b.get('cashback'))
@@ -351,7 +364,7 @@ function countdown(end){
 }
 function bonuses(){
  const when=S.player.claimed+86400000
- return `<div class="box"><h3>Ежедневный бонус ${cost(S.rules.daily)}</h3>${when>S.now?`<p>Через <time data-end="${when}">${countdown(when)}</time></p>`:btn('daily','Забрать бонус','primary')}</div>
+ return `<div class="box"><h3>Ежедневный бонус ${cost(S.rules.daily)}</h3><p>Раз в 24 часа без ставки. ${S.rules.extraDaily&&S.rules.extraChance?'Дополнительно +'+num(S.rules.extraDaily)+' мон. с шансом '+S.rules.extraChance+'%.':''} Проверка доступна в истории.</p>${when>S.now?`<p>Через <time data-end="${when}">${countdown(when)}</time></p>`:btn('daily','Забрать бонус','primary')+btn('fair','Проверка розыгрыша №'+S.fair.nonce)}</div>
  <form data-form="code" class="box"><h3>Промокод</h3><div class="row"><input name="code" placeholder="Введите код" required maxlength="24"><button class="primary">Применить</button></div></form>`
 }
 function rewards(){
@@ -384,16 +397,17 @@ async function send(path,data={},message='Готово'){
  if(busy)return
  busy=true
  try{
-  if(path==='takeoff'||path==='upgrade'||path==='radar'){
+  const drawsTicket=['takeoff','upgrade','radar','daily'].includes(path)
+  if(drawsTicket){
    Object.assign(data,S.fair,{client})
   }
   const {state,result}=await request(path,data)
-  if(path==='takeoff'||path==='upgrade'||path==='radar'){
+  if(drawsTicket){
    const key='air-proof-'+S.player.id+'-'
    localStorage[key+S.fair.nonce]=terms({proof:{...S.fair,client,mode:path==='takeoff'?'flight':path},stake:path==='upgrade'?base()+data.extra:data.stake,centers:data.centers,item:data.target,price:item(data.target)?.price,percent:S.rules.cashback,...S.rules})
    localStorage.removeItem(key+(S.fair.nonce-150))
   }
-  if((path==='upgrade'||path==='takeoff'||path==='radar')&&!localStorage[clientKey])client=crypto.randomUUID()
+  if(drawsTicket&&!localStorage[clientKey])client=crypto.randomUUID()
   try{
    if(path==='radar')await scan(result,fast)
    if(path==='upgrade')await spin(result,fast,muted?null:audio)
@@ -410,6 +424,8 @@ async function send(path,data={},message='Готово'){
    selected=result.win?[result.received]:[]
    extra=0;target=null;shop=false;filters[0]=fresh();filters[1]=fresh();pick()
    reveal(result)
+  }else if(path==='daily'){
+   modal('Ежедневный бонус',`<div class="outcome"><h2>${cost(result.payout)}</h2><p>${result.extra?'Выпала доплата +'+num(result.extra):'Начислена гарантированная сумма'}</p></div>${receipt(result)}${btn('close','Закрыть','primary')}`)
   }else if(path==='radar'){
    modal('Сектор '+(result.proof.ticket+1),`<div class="outcome"><h2>${result.hits?'Сигнал пойман':'Мимо'}</h2><p>Антенн в секторе — ${result.hits}. Вход — ${num(result.stake)} мон.</p>Выплата ${cost(result.payout)}${receipt(result)}${btn('close','Продолжить','primary')}</div>`)
   }else if(result?.stop){
@@ -547,7 +563,7 @@ document.addEventListener('submit',e=>{
  case 'activity':send('admin/activity',{online:!!b.online,feed:!!b.feed,min:+b.min,max:+b.max,seconds:+b.seconds},'Настройки ленты сохранены');return
  case 'settings':{
   const nums=v=>v.trim().split(/\s+/).map(x=>Number(x.replace(',','.')))
-  send('admin/settings',{radar:+b.radar,cap:+b.cap,rate:+b.rate,daily:+b.daily,cashback:+b.cashback,chances:nums(b.chances),multipliers:nums(b.multipliers),rates:[0,...Array.from({length:7},(_,i)=>Math.round(100*b['r'+i]))],weights:[0,1,2,3].map(i=>+b['w'+i])},'Настройки сохранены');return
+  send('admin/settings',{radar:+b.radar,cap:+b.cap,rate:+b.rate,daily:+b.daily,extraDaily:+b.extraDaily,extraChance:+b.extraChance,cashback:+b.cashback,chances:nums(b.chances),multipliers:nums(b.multipliers),rates:[0,...Array.from({length:7},(_,i)=>Math.round(100*b['r'+i]))],weights:[0,1,2,3].map(i=>+b['w'+i])},'Настройки сохранены');return
  }
  case 'item':send('admin/item',{item:id,price:+b.price,enabled:!!b.enabled,name:b.name,rarity:b.rarity});return
  case 'grant':send('admin/grant',{item:+b.item,owner:id});return

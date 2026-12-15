@@ -41,3 +41,7 @@ export function sample(bytes,size){
 }
 export const refund=(stake,percent)=>stake*percent/100
 export const proofText = (id,stake,stop,salt)=>[id,stake,stop,salt].join('|')
+export function dailyPrize(proof,{daily,extraDaily,extraChance}){
+ const extra=proof.ticket<extraChance?extraDaily:0
+ return {version:2,proof,daily,extraDaily,extraChance,extra,payout:daily+extra}
+}

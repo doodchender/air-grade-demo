@@ -1,10 +1,10 @@
-import {validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
+import {dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
 // Standalone browser simulator. No remote requests, credentials or real wallet.
-import {quote,upgradeResult,addCoins,message,sample,cargo,sum,failure,rates,weights} from './public/math.mjs'
+import {dailyPrize,quote,upgradeResult,addCoins,message,sample,cargo,sum,failure,rates,weights} from './public/math.mjs'
 import {echo,validArray} from './public/economy.mjs'
 export function demoStore(storage,items,starter){
  const key='air-portable-v1'
- const defaults={activity:activityDefaults,cap:80,rate:94,cashback:2,radar:93,rates,weights,daily:250,rev:1,chances:[10,25,50,75,80],multipliers:[1.5,2,3,5,10]}
+ const defaults={activity:activityDefaults,cap:80,rate:94,cashback:2,radar:93,rates,weights,...dailyDefaults,rev:1,chances:[10,25,50,75,80],multipliers:[1.5,2,3,5,10]}
  const hex=b=>Array.from(b,v=>v.toString(16).padStart(2,'0')).join('')
  const encode=t=>new TextEncoder().encode(t)
  const create=()=>({player:{id:1,name:'NorthFox',balance:100000,claimed:0},inventory:starter.map((item,id)=>({id:id+1,item,price:items[item].price})),events:[],next:starter.length+1,serial:1,flight:null})
@@ -24,6 +24,11 @@ export function demoStore(storage,items,starter){
   if(path==='reset'){storage.removeItem(key);return}
   const before=storage.getItem(key)
   const u=JSON.parse(before||'null')||create()
+  const migrate=u.options&&u.options.extraDaily===undefined
+  if(migrate){
+   const bonus=u.options.daily===250?dailyDefaults:{extraDaily:0,extraChance:0}
+   u.options={...u.options,...bonus,rev:u.options.rev+1}
+  }
   let options={...defaults,...u.options}
   const conflict=()=>{throw Object.assign(Error('Состояние изменилось. Проверьте сумму и выбор.'),{status:409})}
   if(path!=='state'&&b.last!==undefined&&b.last!==(u.events[0]?.id||0))conflict()
@@ -60,7 +65,11 @@ export function demoStore(storage,items,starter){
     record(0,'settings',patch);break
    }
    case 'name':check(b.name.trim().length>=2&&b.name.length<=20);player.name=b.name.trim();break
-   case 'daily':check(now-player.claimed>=86400000);player.claimed=now;record(options.daily,'daily');break
+   case 'daily':{
+    check(now-player.claimed>=86400000,'Бонус уже получен')
+    result=dailyPrize(await draw('daily',100),options)
+    player.claimed=now;record(result.payout,'daily',result);break
+   }
    case 'buy':check(Number.isInteger(b.item)&&items[b.item]);record(-items[b.item].price,'buy',{item:b.item});result={received:add(b.item)};break
    case 'sell':{
     const x=u.inventory.find(x=>x.id===b.id)
@@ -108,7 +117,7 @@ export function demoStore(storage,items,starter){
   }
   const fair={nonce:u.serial,commitment:await hash(u.secret)}
   if(storage.getItem(key)!==before)conflict()
-  if(path!=='state'||!before)storage.setItem(key,JSON.stringify(u))
+  if(path!=='state'||!before||migrate)storage.setItem(key,JSON.stringify(u))
   return {state:{portable:true,starterValue:sum(starter.map(i=>items[i].price)),items,player,flight:u.flight,inventory:u.inventory,events:u.events,rules:options,draws:[],fair,now},result}
  }
 }

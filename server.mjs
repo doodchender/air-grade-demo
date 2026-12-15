@@ -1,8 +1,8 @@
-import {validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
+import {dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
 import {validArray,echo} from './public/economy.mjs'
 import {fairness} from './fair.mjs'
 import {rarities,tiers} from './rarity.mjs'
-import {rates,weights,upgradeResult,addCoins} from './public/math.mjs'
+import {dailyPrize,rates,weights,upgradeResult,addCoins} from './public/math.mjs'
 import {flights} from './flights.mjs'
 import { createServer } from 'node:http'
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
@@ -28,7 +28,7 @@ const db = new DatabaseSync(dir+'/air.db')
 db.exec(`
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY,cap INTEGER,rate INTEGER,daily INTEGER,rev INTEGER);
-INSERT OR IGNORE INTO settings(id,cap,rate,daily,rev) VALUES (1,80,94,250,0);
+INSERT OR IGNORE INTO settings(id,cap,rate,daily,rev) VALUES (1,80,94,${dailyDefaults.daily},0);
 CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY,name TEXT,price INTEGER,tone TEXT,enabled INTEGER);
 CREATE TABLE IF NOT EXISTS players(id INTEGER PRIMARY KEY,token TEXT UNIQUE,name TEXT,balance INTEGER,claimed INTEGER);
 CREATE TABLE IF NOT EXISTS inventory(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER,item INTEGER);
@@ -46,7 +46,15 @@ const all=(q,...args)=>db.prepare(q).all(...args)
 db.exec('BEGIN IMMEDIATE')
 if(!one("SELECT name FROM pragma_table_info('settings') WHERE name='extras'")){
  db.exec("ALTER TABLE settings ADD COLUMN extras TEXT; ALTER TABLE items ADD COLUMN rarity TEXT;")
- run('UPDATE settings SET rate=94,cap=80,extras=?,rev=rev+1',JSON.stringify({cashback:2,chances:[10,25,50,75,80],multipliers:[1.5,2,3,5,10],rates,weights}))
+ run('UPDATE settings SET rate=94,cap=80,extras=?,rev=rev+1',JSON.stringify({extraDaily:dailyDefaults.extraDaily,extraChance:dailyDefaults.extraChance,cashback:2,chances:[10,25,50,75,80],multipliers:[1.5,2,3,5,10],rates,weights}))
+}
+// Migrate the original daily amount once. Preserve custom fixed bonuses.
+const previous=one('SELECT daily,extras FROM settings')
+if(JSON.parse(previous.extras).extraDaily===undefined){
+ const original=previous.daily===250
+ const bonus=original?dailyDefaults:{daily:previous.daily,extraDaily:0,extraChance:0}
+ const {extraDaily,extraChance}=bonus
+ run('UPDATE settings SET daily=?,extras=?,rev=rev+? WHERE id=1',bonus.daily,JSON.stringify({...JSON.parse(previous.extras),extraDaily,extraChance}),Number(original))
 }
 catalog.forEach(([name,price,tone],i)=>run('INSERT OR IGNORE INTO items(id,name,price,tone,enabled) VALUES (?,?,?,?,1)',i,name,price,tone))
 db.exec('COMMIT')
@@ -102,7 +110,7 @@ function snapshot(id,admin,now,knownRev) {
 function action(path,b,id,now,admin) {
   const s=rules()
   if(path.startsWith('/api/admin/')) check(admin,'Войдите в панель',403)
-  if(['/api/radar','/api/takeoff','/api/buy','/api/upgrade','/api/sell','/api/admin/item','/api/admin/settings','/api/admin/activity'].includes(path))
+  if(['/api/daily','/api/radar','/api/takeoff','/api/buy','/api/upgrade','/api/sell','/api/admin/item','/api/admin/settings','/api/admin/activity'].includes(path))
     check(b.rev===s.rev,'Настройки или цены изменились. Проверьте новый расчёт.',409)
   switch(path){
     case '/api/takeoff':case '/api/advance':case '/api/land':
@@ -160,11 +168,13 @@ function action(path,b,id,now,admin) {
       credit(id,row.price,'sell',{item:row.item})
       break
     }
-    case '/api/daily':
+    case '/api/daily':{
       check(now-one('SELECT claimed FROM players WHERE id=?',id).claimed>=86400000,'Бонус уже получен')
       run('UPDATE players SET claimed=? WHERE id=?',now,id)
-      credit(id,s.daily,'daily')
-      break
+      const result=dailyPrize(fair.draw(id,b,'daily',100),s)
+      credit(id,result.payout,'daily',result)
+      return result
+    }
     case '/api/join':{
       const draw=draws(id,now).find(x=>x.period===b.period)
       check(draw && !draw.joined && b.ends===draw.ends,'Розыгрыш обновился',409)

@@ -1,5 +1,5 @@
-import {monteCarlo,baseline,activityAt,settledStats} from './public/operations.mjs'
-import {upgradeResult,cargo} from './public/math.mjs'
+import {dailyDefaults,monteCarlo,baseline,activityAt,settledStats} from './public/operations.mjs'
+import {dailyPrize,upgradeResult,cargo} from './public/math.mjs'
 import assert from 'node:assert/strict'
 import {distribution,economics,presets} from './public/economy.mjs'
 import {demoStore} from './portable.mjs'
@@ -86,14 +86,39 @@ assert.deepEqual(state.rules.activity,a)
 assert.equal(state.flight.rates[1],25)
 await send('advance',state.flight)
 assert.equal((await send('land',state.flight)).payout,2.75)
-const model=await monteCarlo({...conf,daily:250})
-assert.equal(model.summary.net.avg,40469.792)
-assert.equal(model.summary.outgoing.avg,99689.2145)
+for(let ticket=0;ticket<100;ticket++){
+ assert.equal(dailyPrize({ticket},dailyDefaults).payout,ticket<20?8:5)
+}
+const previousBalance=state.player.balance
+const bonus=await send('daily')
+assert.equal(state.player.balance,previousBalance+bonus.payout)
+assert(!await verify({...bonus,payout:bonus.payout+1}))
+await assert.rejects(send('daily'))
+const stored=JSON.parse(store['air-portable-v1'])
+delete stored.options.extraDaily
+delete stored.options.extraChance
+stored.options.daily=250
+store['air-portable-v1']=JSON.stringify(stored)
+const migrated=(await local('state')).state
+assert.equal(migrated.rules.daily,5)
+assert.equal(migrated.rules.extraDaily,3)
+assert.equal(migrated.player.balance,state.player.balance)
+assert.equal(migrated.player.claimed,state.player.claimed)
+assert.equal((await local('state')).state.rules.rev,migrated.rules.rev)
+const model=await monteCarlo({...conf,...dailyDefaults})
+assert.equal(model.summary.bonus.avg,24000)
+assert.equal(model.summary.claims.avg,3000)
+assert.equal(model.budget.maxDaily,8)
+assert(model.summary.net.p01>0)
+assert(Math.abs(model.summary.up.avg+model.summary.down.avg+model.summary.even.avg-100)<1e-8)
+const normal=await monteCarlo({...conf,...dailyDefaults},{...baseline,full:0,runs:100})
+assert(Math.abs(normal.summary.bonus.avg-16800)<100)
+assert.equal(normal.summary.claims.avg,3000)
 assert(Math.abs(model.summary.gross.avg/model.summary.volume.avg*100-model.margin)<.1)
-const zero=await monteCarlo({...conf,daily:250},{...baseline,runs:100,deposit:0,topup:0,claim:0})
+const zero=await monteCarlo({...conf,daily:250},{...baseline,runs:100,deposit:0,topup:0,claim:0,cost:0})
 assert.equal(zero.summary.volume.avg,0)
 assert.equal(zero.summary.net.avg,0)
-const sure=await monteCarlo({...conf,daily:250},{...baseline,deposit:100,keep:0,days:1,rounds:1,gift:50,air:100,upgrade:0,claim:0,step:4,runs:100,fee:10,cost:100})
+const sure=await monteCarlo({...conf,daily:250},{...baseline,mixed:0,deposit:100,keep:0,days:1,rounds:1,gift:50,air:100,upgrade:0,claim:0,step:4,runs:100,fee:10,cost:100})
 assert.equal(sure.summary.net.avg,-6050)
 await assert.rejects(monteCarlo(conf,{...baseline,air:60}))
 const doc=readFileSync('dist/AIR-GRADE.html','utf8')
@@ -117,6 +142,8 @@ const submit={}
 ctx.testForm={isConnected:true,querySelector:()=>submit,querySelectorAll:()=>[submit]}
 await runInNewContext('simulateMonth(testForm,{...baseline,runs:100,users:5})',ctx)
 assert.match(get('#monthReport').innerHTML,/Выводы за месяц/)
+assert.match(get('#monthReport').innerHTML,/Бюджет на 30 дней/)
+assert.match(get('#monthReport').innerHTML,/Только бонус/)
 assert.equal(submit.disabled,false)
 runInNewContext('tab=1;render()',ctx)
 assert.match(get('main').innerHTML,/Завершённые раунды/)
