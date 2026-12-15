@@ -1,4 +1,4 @@
-import {checkPayouts,dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
+import {upgradeBonus,checkPayouts,dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
 import {validArray,echo} from './public/economy.mjs'
 import {fairness} from './fair.mjs'
 import {rarities,tiers} from './rarity.mjs'
@@ -46,15 +46,15 @@ const all=(q,...args)=>db.prepare(q).all(...args)
 db.exec('BEGIN IMMEDIATE')
 if(!one("SELECT name FROM pragma_table_info('settings') WHERE name='extras'")){
  db.exec("ALTER TABLE settings ADD COLUMN extras TEXT; ALTER TABLE items ADD COLUMN rarity TEXT;")
- run('UPDATE settings SET rate=94,cap=80,extras=?,rev=rev+1',JSON.stringify({extraDaily:dailyDefaults.extraDaily,extraChance:dailyDefaults.extraChance,cashback:2,chances:[10,25,50,75,80],multipliers:[1.5,2,3,5,10],rates,weights}))
+ run('UPDATE settings SET rate=94,cap=80,extras=?,rev=rev+1',JSON.stringify({bonusVersion:2,extraDaily:dailyDefaults.extraDaily,extraChance:dailyDefaults.extraChance,cashback:2,chances:[10,25,50,75,80],multipliers:[1.5,2,3,5,10],rates,weights}))
 }
-// Migrate the original daily amount once. Preserve custom fixed bonuses.
+// Only the former defaults migrate. An admin can explicitly restore them later.
 const previous=one('SELECT daily,extras FROM settings')
-if(JSON.parse(previous.extras).extraDaily===undefined){
- const original=previous.daily===250
- const bonus=original?dailyDefaults:{daily:previous.daily,extraDaily:0,extraChance:0}
- const {extraDaily,extraChance}=bonus
- run('UPDATE settings SET daily=?,extras=?,rev=rev+? WHERE id=1',bonus.daily,JSON.stringify({...JSON.parse(previous.extras),extraDaily,extraChance}),Number(original))
+const oldExtras=JSON.parse(previous.extras)
+const migratedBonus=upgradeBonus({daily:previous.daily,...oldExtras})
+if(migratedBonus){
+ const {daily,...bonus}=migratedBonus
+ run('UPDATE settings SET daily=?,extras=?,rev=rev+1 WHERE id=1',daily,JSON.stringify({...oldExtras,...bonus}))
 }
 catalog.forEach(([name,price,tone],i)=>run('INSERT OR IGNORE INTO items(id,name,price,tone,enabled) VALUES (?,?,?,?,1)',i,name,price,tone))
 if(!one("SELECT name FROM pragma_table_info('codes') WHERE name='max_uses'")){

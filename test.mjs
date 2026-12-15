@@ -102,7 +102,7 @@ try{
  await api('sell',{id:buy.result.received},409)
  await api('daily',{rev:0},409)
  const daily=await api('daily')
- assert.equal(daily.result.payout,daily.result.proof.ticket<20?8:5)
+ assert.equal(daily.result.payout,daily.result.proof.ticket<20?2:1)
  assert.equal(daily.state.events[0].amount,daily.result.payout)
  await api('daily',{},400)
  const entry={period:0,ends:s.draws[0].ends}

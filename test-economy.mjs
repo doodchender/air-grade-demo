@@ -1,4 +1,4 @@
-import {dailyDefaults,monteCarlo,baseline,activityAt,settledStats} from './public/operations.mjs'
+import {upgradeBonus,dailyDefaults,monteCarlo,baseline,activityAt,settledStats} from './public/operations.mjs'
 import {withWelcome,dailyPrize,upgradeResult,cargo} from './public/math.mjs'
 import assert from 'node:assert/strict'
 import {distribution,economics,presets} from './public/economy.mjs'
@@ -90,7 +90,7 @@ assert.equal(state.flight.rates[1],25)
 await send('advance',state.flight)
 assert.equal((await send('land',state.flight)).payout,2.75)
 for(let ticket=0;ticket<100;ticket++){
- assert.equal(dailyPrize({ticket},dailyDefaults).payout,ticket<20?8:5)
+ assert.equal(dailyPrize({ticket},dailyDefaults).payout,ticket<20?2:1)
 }
 const previousBalance=state.player.balance
 const bonus=await send('daily')
@@ -98,13 +98,17 @@ assert.equal(state.player.balance,previousBalance+bonus.payout)
 assert(!await verify({...bonus,payout:bonus.payout+1}))
 await assert.rejects(send('daily'))
 const stored=JSON.parse(store['air-portable-v1'])
+assert.deepEqual(upgradeBonus({daily:5,extraDaily:3,extraChance:20}),dailyDefaults)
+assert.equal(upgradeBonus({daily:5,extraDaily:3,extraChance:20,bonusVersion:2}),null)
+assert.equal(upgradeBonus({daily:9,extraDaily:3,extraChance:20}).daily,9)
+delete stored.options.bonusVersion
 delete stored.options.extraDaily
 delete stored.options.extraChance
 stored.options.daily=250
 store['air-portable-v1']=JSON.stringify(stored)
 const migrated=(await local('state')).state
-assert.equal(migrated.rules.daily,5)
-assert.equal(migrated.rules.extraDaily,3)
+assert.equal(migrated.rules.daily,1)
+assert.equal(migrated.rules.extraDaily,1)
 assert.equal(migrated.player.balance,state.player.balance)
 assert.equal(migrated.player.claimed,state.player.claimed)
 assert.equal((await local('state')).state.rules.rev,migrated.rules.rev)
@@ -117,16 +121,38 @@ for(const slot of [1,2,3,0]){
   }
  }
 }
-const model=await monteCarlo({...conf,...dailyDefaults})
-assert.equal(model.summary.bonus.avg-model.summary.rebates.avg,24000)
+const settings={...conf,...dailyDefaults}
+const model=await monteCarlo(settings,{...baseline,full:1,months:1})
+assert(Math.abs(model.summary.bonus.avg-model.summary.rebates.avg-6000)<1e-8)
 assert(model.summary.rebates.avg>0&&model.summary.rebates.avg<20000)
 assert.equal(model.summary.claims.avg,3000)
-assert.equal(model.budget.maxDaily,8)
-assert(model.summary.net.p01>0)
+assert.equal(model.budget.maxDaily,2)
+assert(model.summary.net.avg>0&&model.summary.net.p05<0)
 assert(Math.abs(model.summary.up.avg+model.summary.down.avg+model.summary.even.avg-100)<1e-8)
 const normal=await monteCarlo({...conf,...dailyDefaults},{...baseline,full:0,runs:100})
-assert(Math.abs(normal.summary.bonus.avg-normal.summary.rebates.avg-16800)<100)
+assert(Math.abs(normal.summary.bonus.avg-normal.summary.rebates.avg-3600)<100)
 assert.equal(normal.summary.claims.avg,3000)
+assert.equal(normal.timeline.length,6)
+assert.equal(normal.timeline[0].net.avg,normal.summary.net.avg)
+assert.equal(normal.timeline[0].ahead,normal.timeline[0].winners)
+assert(normal.timeline[0].winners<normal.summary.up.avg)
+assert(normal.timeline[5].active<normal.timeline[0].active)
+assert.equal(normal.timeline[5].unique,normal.timeline[0].unique)
+assert(Math.abs(normal.timeline.reduce((v,r)=>v+r.net.avg,0)-normal.timeline.at(-1).total.avg)<1e-6)
+const stable={...baseline,users:1,mixed:0,months:3,deposit:100,keep:1000,stake:100,claim:0,rounds:1,days:1,air:100,upgrade:0,step:4,runs:100,cost:0,fee:10,retention:100,topup:0}
+const repeat=(await monteCarlo(settings,stable)).timeline
+assert.deepEqual(repeat.map(x=>x.rebates),[5,2.5,0])
+assert.deepEqual(repeat.map(x=>x.net.avg),[0,2.5,0])
+assert.deepEqual(repeat.map(x=>x.balance),[100,97.5,97.5])
+const gone=(await monteCarlo(settings,{...stable,retention:0,cost:1})).timeline
+assert.deepEqual(gone.map(x=>x.active),[1,0,0])
+assert.deepEqual(gone.map(x=>x.cash),[0,100,0])
+assert.deepEqual(gone.map(x=>x.total.avg),[-1,-12,-13])
+const refill=(await monteCarlo(settings,{...stable,retention:0,refill:1})).timeline
+assert.deepEqual(refill.map(x=>x.unique),[1,2,3])
+assert.deepEqual(refill.map(x=>x.net.avg),[0,-10,-10])
+assert.deepEqual(refill.map(x=>x.rebates),[5,5,5])
+await assert.rejects(monteCarlo(settings,{...stable,retention:101}))
 assert(Math.abs(model.summary.gross.avg/model.summary.volume.avg*100-model.margin)<.1)
 const zero=await monteCarlo({...conf,daily:250},{...baseline,runs:100,deposit:0,topup:0,claim:0,cost:0})
 assert.equal(zero.summary.volume.avg,0)
@@ -156,6 +182,8 @@ ctx.testForm={isConnected:true,querySelector:()=>submit,querySelectorAll:()=>[su
 await runInNewContext('simulateMonth(testForm,{...baseline,runs:100,users:5})',ctx)
 assert.match(get('#monthReport').innerHTML,/Выводы за месяц/)
 assert.match(get('#monthReport').innerHTML,/Бюджет на 30 дней/)
+assert.match(get('#monthReport').innerHTML,/Прогноз на 6 мес/)
+assert.match(get('#monthReport').innerHTML,/Мес. 6/)
 assert.match(get('#monthReport').innerHTML,/Только бонус/)
 assert.equal(submit.disabled,false)
 runInNewContext('tab=1;render()',ctx)

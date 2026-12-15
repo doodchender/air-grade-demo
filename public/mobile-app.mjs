@@ -115,7 +115,7 @@ function validateSettings(b,check){
  check(integer(b.radar,76,100),'Коэффициент Пеленга от 76 до 100%')
  const {extraDaily,extraChance}=b
  check(integer(extraDaily,0,100000)&&integer(extraChance,0,100),'Проверьте сумму и шанс доплаты')
- return {extraDaily,extraChance,cashback,chances,multipliers,rates,weights,radar:b.radar}
+ return {bonusVersion:2,extraDaily,extraChance,cashback,chances,multipliers,rates,weights,radar:b.radar}
 }
 const activityDefaults={online:true,feed:true,min:72,max:128,seconds:6}
 function validateActivity({online,feed,min,max,seconds},check){
@@ -165,18 +165,24 @@ function settledStats(events){
  })
 }
 
-const dailyDefaults={daily:5,extraDaily:3,extraChance:20}
+const dailyDefaults={daily:1,extraDaily:1,extraChance:20,bonusVersion:2}
+function upgradeBonus(s){
+ if(s.bonusVersion===2)return null
+ if((s.extraDaily===undefined&&s.daily===250)||(s.daily===5&&s.extraDaily===3&&s.extraChance===20))return dailyDefaults
+ return {daily:s.daily,extraDaily:s.extraDaily??0,extraChance:s.extraChance??0,bonusVersion:2}
+}
 const scenarioFields=[
- ['users','Игроки',100,1,1000],['days','Игровых дней из 30',20,1,30],['rounds','Раундов в игровой день',10,1,100],
+ ['users','Профили на старте',100,1,1000],['days','Игровых дней из 30',10,1,30],['rounds','Раундов в игровой день',10,1,100],
  ['stake','Вход в раунд',100,10,10000],['deposit','Первый взнос',2500,0,1000000],['gift','Бесплатный старт на игрока',0,0,1000000],['topup','Повторный взнос',1000,0,1000000],
  ['limit','Лимит довнесений за месяц',2,0,30],['keep','Оставлять к концу дня',2500,0,1000000],
  ['claim','Получают бонус за день, %',100,0,100],['fee','Расход на вывод, %',5,0,100],['cost','Прочие расходы за месяц',30000,0,100000000],
  ['upgrade','Апгрейд, % раундов',50,0,100],['air','Аирдроп, % раундов',25,0,100],['multiple','Цена цели, × вход',2,2,100],['step','Выход на участке',7,1,7],
- ['newcomers','Новых среди играющих, %',100,0,100],
- ['runs','Прогонов',2000,100,10000],['seed','Зерно симуляции',4217,1,2147483647]
+ ['newcomers','Новичков в первый месяц, %',100,0,100],
+ ['months','Горизонт, мес.',6,1,12],['retention','Возвращаются в следующий месяц, %',80,0,100],
+ ['runs','Прогонов',1000,100,10000],['seed','Зерно симуляции',4217,1,2147483647]
 ]
-const baseline={...Object.fromEntries(scenarioFields.map(([key,,value])=>[key,value])),mixed:1,full:1}
-const indicators={net:'Результат после затрат',gross:'Игровой доход',volume:'Оборот',paid:'Выплаты в игре',incoming:'Взносы игроков',outgoing:'Выводы за месяц',liability:'Остатки у игроков',exposure:'Выводы с полным закрытием',bonus:'Все бонусы и защита',rebates:'Из них защита новичков',claims:'Получений за месяц',extras:'Выпало доплат',costs:'Расходы',sessions:'Сыграно раундов',more:'Игроков с довнесением',cashed:'Игроков с выводом',up:'Игроков в плюсе',even:'Игроков в нуле',down:'Игроков в минусе',short:'Не доиграли план'}
+const baseline={...Object.fromEntries(scenarioFields.map(([key,,value])=>[key,value])),mixed:1,full:0,refill:0}
+const indicators={net:'Результат после затрат',gross:'Игровой доход',volume:'Оборот',paid:'Выплаты в игре',incoming:'Взносы игроков',outgoing:'Выводы за месяц',liability:'Остатки у игроков',exposure:'Выводы с полным закрытием',bonus:'Все бонусы и защита',rebates:'Из них защита новичков',claims:'Получений за месяц',extras:'Выпало доплат',costs:'Расходы',sessions:'Сыграно раундов',more:'Игроков с довнесением',cashed:'Игроков с выводом',up:'Всех профилей в плюсе',even:'Всех профилей в нуле',down:'Всех профилей в минусе',short:'Не доиграли план'}
 // Only simulation behaviour differs by profile. Live draws never use player history.
 const profiles=[
  {name:'Только бонус',weight:10,pace:0,layout:0},
@@ -187,10 +193,10 @@ const profiles=[
 async function monteCarlo(s,c=baseline,progress){
  for(const [key,label,,min,max] of scenarioFields)
   if(!Number.isInteger(c[key])||c[key]<min||c[key]>max)throw Error('Проверьте поле «'+label+'»')
- const {stake,users,rounds,days,runs,step,mixed,full}=c
- if(![0,1].includes(mixed)||![0,1].includes(full))throw Error('Проверьте режим расчёта')
+ const {stake,users,rounds,days,runs,step,mixed,full,months}=c
+ if(![0,1].includes(c.refill)||![0,1].includes(mixed)||![0,1].includes(full))throw Error('Проверьте режим расчёта')
  if(c.upgrade+c.air>100)throw Error('Суммарная доля режимов выше 100%')
- if(users*rounds*days*runs>300000000||users*runs>1500000)throw Error('Уменьшите число игроков, прогонов или раундов')
+ if(users*rounds*days*runs*months>650000000||users*runs*months>6000000)throw Error('Уменьшите горизонт, число игроков, прогонов или раундов')
  const price=stake*c.multiple,q=quote(stake,price,s)
  if(c.upgrade&&!q.valid)throw Error('Цена цели не подходит для текущего лимита шанса')
  const {daily,extraDaily=0,extraChance=0}=s
@@ -208,74 +214,115 @@ async function monteCarlo(s,c=baseline,progress){
  const bet=units(stake),basePay=units(daily),extraPay=units(extraDaily),keep=units(c.keep),top=units(c.topup)
  let losses=0,nonPositive=0
  const budgets=[]
+ const history=Array.from({length:months},()=>({active:0,played:0,winners:0,unique:0,ahead:0,net:[],total:[],rebates:0,cash:0,balance:0,volume:0,entered:0}))
+ const projectSeed=(index,month)=>(c.seed+Math.imul(index,0x9E3779B1)+Math.imul(month,0x243f6a89))|0
  for(let run=0;run<runs;run++){
-  let incoming=0,rebates=0,bonus=units(c.gift)*users,outgoing=0,liability=0,paid=0,sessions=0,more=0,cashed=0,up=0,even=0,short=0,claims=0,extras=0
-  for(let i=0;i<users;i++){
-   // Separate streams per participant so changing a bonus does not redraw everyone else's month.
-   const id=(c.seed+Math.imul(run*users+i,0x9E3779B1))|0
-   const behaviour=scenarioRandom(id),rng=scenarioRandom(id^0x547fe8a1),rewards=scenarioRandom(id^0x171babc3)
-   const profile=behaviour()*100
-   let idx=0,bound=groups[0].weight
-   while(profile>=bound)bound+=groups[++idx].weight
-   const group=groups[idx],{plan,layout,flightPay,survive}=group
-   const protectedStart=c.newcomers===100||(c.newcomers>0&&scenarioRandom(id^0x4824c703)()*100<c.newcomers)
-   const initial=plan?units(c.deposit):0
-   incoming+=initial
-   let wallet=initial+units(c.gift),added=0,taken=0,count=0,daysLeft=days
-   for(let day=0;day<30;day++){
-    const claim=rewards()*100<c.claim,lucky=rewards()*100<extraChance
-    if(claim){
-     const extra=extraPay&&extraChance&&(full||lucky)?extraPay:0
-     wallet+=basePay+extra;bonus+=basePay+extra;claims++
-     if(extra)extras++
+  const seats=new Array(users)
+  let cumulative=0,unique=0,ahead=0,opening=0
+  for(let month=0;month<months;month++){
+   let active=0,entered=0,played=0,winners=0,incoming=0,rebates=0,bonus=0,outgoing=0,liability=0,paid=0,sessions=0,more=0,cashed=0,up=0,even=0,short=0,claims=0,extras=0
+   for(let i=0;i<users;i++){
+    let p=seats[i]
+    if(month&&!p)continue
+    const id=projectSeed(run*users+i,month)
+    // Departure happens before the next month. Cash out the balance once, including the fee.
+    if(month&&scenarioRandom(id^0x5ca7a9bf)()*100>=c.retention){
+     outgoing+=p.wallet
+     seats[i]=p=null
+     if(!c.refill)continue
     }
-    const play=behaviour()*(30-day)<daysLeft
-    if(play)daysLeft--
-    if(play)for(let n=0;n<plan;n++){
-     while(wallet<bet&&added<c.limit&&top){wallet+=top;incoming+=top;added++}
-     if(wallet<bet)break
-     const m=rng()*100,r=rng()
-     const pay=m<c.upgrade?(r*q.size<q.threshold?paidWin:paidLoss):
-       m<c.upgrade+c.air?(r<survive?flightPay:0):payouts[layout===null?Math.floor(r*48):layout*12+Math.floor(r*12)]
-     const rebate=protectedStart&&count<3?welcomeUnits(count+1,bet,pay):0
-     wallet+=pay+rebate-bet;paid+=pay;count++
-     rebates+=rebate;bonus+=rebate
+    const behaviour=scenarioRandom(id),rng=scenarioRandom(id^0x547fe8a1),rewards=scenarioRandom(id^0x171babc3)
+    const profile=behaviour()*100
+    let initial=0
+    const carried=p?.wallet??0
+    if(!p){
+     let idx=0,bound=groups[0].weight
+     while(profile>=bound)bound+=groups[++idx].weight
+     const group=groups[idx]
+     const protectedStart=month>0||c.newcomers===100||(c.newcomers>0&&scenarioRandom(id^0x4824c703)()*100<c.newcomers)
+     initial=group.plan?units(c.deposit):0
+     incoming+=initial;bonus+=units(c.gift);entered++
+     seats[i]=p={group,protectedStart,wallet:initial+units(c.gift),games:0,delta:0}
     }
-    const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0
-    wallet-=cash;taken+=cash
+    active++
+    const {group}=p
+    const {plan,layout,flightPay,survive}=group
+    let wallet=p.wallet,added=0,taken=0,count=0,daysLeft=days
+    for(let day=0;day<30;day++){
+     const claim=rewards()*100<c.claim,lucky=rewards()*100<extraChance
+     if(claim){
+      const extra=extraPay&&extraChance&&(full||lucky)?extraPay:0
+      wallet+=basePay+extra;bonus+=basePay+extra;claims++
+      if(extra)extras++
+     }
+     const play=behaviour()*(30-day)<daysLeft
+     if(play)daysLeft--
+     if(play)for(let n=0;n<plan;n++){
+      while(wallet<bet&&added<c.limit&&top){wallet+=top;incoming+=top;added++}
+      if(wallet<bet)break
+      const m=rng()*100,r=rng()
+      const pay=m<c.upgrade?(r*q.size<q.threshold?paidWin:paidLoss):
+        m<c.upgrade+c.air?(r<survive?flightPay:0):payouts[layout===null?Math.floor(r*48):layout*12+Math.floor(r*12)]
+      const slot=p.games+count+1
+      const rebate=p.protectedStart&&slot<=3?welcomeUnits(slot,bet,pay):0
+      wallet+=pay+rebate-bet;paid+=pay;count++
+      rebates+=rebate;bonus+=rebate
+     }
+     const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0
+     wallet-=cash;taken+=cash
+    }
+    sessions+=count;outgoing+=taken;liability+=wallet
+    if(count<plan*days)short++
+    if(taken)cashed++
+    if(added)more++
+    const delta=taken+wallet-carried-initial-added*top
+    if(delta>0)up++
+    if(delta===0)even++
+    if(count){played++;winners+=Number(delta>0)}
+    // Departed players remain in lifetime statistics. Bonus-only profiles are never counted as players.
+    if(!p.games&&count)unique++
+    if(p.games&&p.delta>0)ahead--
+    p.delta+=delta;p.games+=count;p.wallet=wallet
+    if(p.games&&p.delta>0)ahead++
+    if(!month){
+     group.players++;group.positive+=Number(delta>0);group.profit+=delta;group.games+=count
+    }
    }
-   sessions+=count;outgoing+=taken;liability+=wallet
-   if(count<plan*days)short++
-   if(taken)cashed++
-   if(added)more++
-   const delta=taken+wallet-initial-added*top
-   if(delta>0)up++
-   if(delta===0)even++
-   group.players++;group.positive+=Number(delta>0);group.profit+=delta;group.games+=count
+   const volume=sessions*bet,gross=volume-paid,costs=units(c.cost)+Math.round(outgoing*c.fee/100)
+   if(opening+incoming-outgoing-liability!==gross-bonus)throw Error('Нарушен баланс модели')
+   opening=liability
+   const net=gross-bonus-costs
+   cumulative+=net
+   const row=history[month]
+   row.active+=active;row.entered+=entered;row.played+=played;row.winners+=winners;row.unique+=unique;row.ahead+=ahead
+   row.rebates+=coins(rebates);row.balance+=coins(liability);row.cash+=coins(outgoing);row.volume+=coins(volume)
+   row.net.push(coins(net));row.total.push(coins(cumulative))
+   if(month)continue
+   if(net<0)losses++
+   if(net<=0)nonPositive++
+   budgets.push(coins(gross-costs-rebates-units(c.gift)*users)/(users*30))
+   const record={sessions,more,cashed,up,even,down:users-up-even,short,claims,extras}
+   for(const [k,v] of Object.entries({net,gross,volume,paid,incoming,outgoing,liability,rebates,exposure:outgoing+liability,bonus,costs}))record[k]=coins(v)
+   for(const k in samples)samples[k].push(record[k])
   }
-  const volume=sessions*bet,gross=volume-paid,costs=units(c.cost)+Math.round(outgoing*c.fee/100)
-  if(incoming-outgoing-liability!==gross-bonus)throw Error('Нарушен баланс модели')
-  const net=gross-bonus-costs
-  if(net<0)losses++
-  if(net<=0)nonPositive++
-  budgets.push(coins(gross-costs-rebates-units(c.gift)*users)/(users*30))
-  const record={sessions,more,cashed,up,even,down:users-up-even,short,claims,extras}
-  for(const [k,v] of Object.entries({net,gross,volume,paid,incoming,outgoing,liability,rebates,exposure:outgoing+liability,bonus,costs}))record[k]=coins(v)
-  for(const k in samples)samples[k].push(record[k])
-  if(progress&&(run+1)%Math.max(1,Math.floor(runs/40))===0)await progress(run+1,runs)
+  if(progress&&(run+1)%Math.max(1,Math.floor(runs/100))===0)await progress(run+1,runs)
  }
- const summary={}
- for(const [k,a] of Object.entries(samples)){
+ function stats(a){
   a.sort((x,y)=>x-y)
   const at=p=>a[Math.ceil(runs*p)-1]
-  summary[k]={avg:sum(a)/runs,p01:at(.01),p05:at(.05),median:at(.5),p95:at(.95)}
+  return {avg:sum(a)/runs,p01:at(.01),p05:at(.05),median:at(.5),p95:at(.95),loss:100*a.filter(v=>v<0).length/runs}
  }
+ const timeline=history.map(({net,total,...sums},index)=>({
+  month:index+1,net:stats(net),total:stats(total),
+  ...Object.fromEntries(Object.entries(sums).map(([k,v])=>[k,v/runs]))
+ }))
+ const summary=Object.fromEntries(Object.entries(samples).map(([key,a])=>[key,stats(a)]))
  const games=sum(groups.map(g=>g.games))
  const margin=games?sum(groups.map(g=>g.games*g.margin))/games:0
  const cohorts=groups.map(g=>({name:g.name,players:g.players/runs,positive:g.positive/runs,delta:g.players?coins(g.profit)/g.players:0}))
  budgets.sort((a,b)=>a-b)
  const budget={mean:sum(budgets)/runs,p01:budgets[Math.ceil(runs*.01)-1],maxDaily,expense:users*30*maxDaily}
- return {summary,margin,lossPercent:100*losses/runs,positivePercent:100*(runs-nonPositive)/runs,budget,cohorts}
+ return {timeline,summary,margin,lossPercent:100*losses/runs,positivePercent:100*(runs-nonPositive)/runs,budget,cohorts}
 }
 
 // Layered ridges use a seeded height field, so the route stays put after reload.
@@ -707,11 +754,8 @@ function demoStore(storage,items,starter){
   if(path==='reset'){storage.removeItem(key);return}
   const before=storage.getItem(key)
   const u=JSON.parse(before||'null')||create()
-  const migrate=u.options&&u.options.extraDaily===undefined
-  if(migrate){
-   const bonus=u.options.daily===250?dailyDefaults:{extraDaily:0,extraChance:0}
-   u.options={...u.options,...bonus,rev:u.options.rev+1}
-  }
+  const migrate=u.options&&upgradeBonus(u.options)
+  if(migrate)u.options={...u.options,...migrate,rev:u.options.rev+1}
   let options={...defaults,...u.options}
   const conflict=()=>{throw Object.assign(Error('Состояние изменилось. Проверьте сумму и выбор.'),{status:409})}
   if(path!=='state'&&b.last!==undefined&&b.last!==(u.events[0]?.id||0))conflict()
@@ -995,39 +1039,57 @@ function overview(){
 let scenario={...baseline},lastModel=null
 function scenarioForm(){
  const pickMode=(k,a,b)=>`<select name="${k}"><option value="1" ${scenario[k]?'selected':''}>${a}</option><option value="0" ${scenario[k]?'':'selected'}>${b}</option></select>`
- const titles={users:'Активность',deposit:'Баланс и вывод',upgrade:'Режимы',runs:'Расчёт'}
+ const titles={users:'Активность',deposit:'Баланс и вывод',upgrade:'Режимы',months:'Возвращаемость и срок',runs:'Расчёт'}
  let fields=''
  for(const [k,l,,min,max] of scenarioFields){
   if(titles[k])fields+=(fields?'</div>':'')+'<h3>'+titles[k]+'</h3><div class="fields">'
   fields+=`<label>${l}<input type="number" name="${k}" min="${min}" max="${max}" value="${scenario[k]}" required></label>`
  }
- return `<form class="box tuning" data-form="simulation"><h2>Монте-Карло · один месяц</h2>
+ return `<form class="box tuning" data-form="simulation"><h2>Монте-Карло · экономика по месяцам</h2>
  <p>Все суммы в виртуальных монетах. Взносы и выводы условные. В демо нет платежей. За каждые 24 часа доступно ${num(S.rules.daily)} мон. и ещё ${num(S.rules.extraDaily)} с шансом ${S.rules.extraChance}%. Суммы меняются в настройках. Новые игроки получают защиту первых трёх раундов один раз.</p>
- <div class="row"><button type="button" data-a="basecase">Базовый сценарий</button><button type="button" data-a="guestcase">Старт гостя</button></div>
- <div class="fields"><label>Состав игроков${pickMode('mixed','Разные профили','Одинаковый план')}</label><label>Доплата при получении${pickMode('full','Всегда максимум','По шансу из настроек')}</label></div>
+ <div class="row"><button type="button" data-a="basecase">10 игровых дней</button><button type="button" data-a="maxcase">Максимум бонусов</button><button type="button" data-a="guestcase">Старт гостя</button></div>
+ <div class="fields"><label>Состав игроков${pickMode('mixed','Разные профили','Одинаковый план')}</label><label>Доплата при получении${pickMode('full','Всегда максимум','По шансу из настроек')}</label><label>После ухода участника${pickMode('refill','Приходит новичок','Без замены')}</label></div>
  ${fields}</div>
- <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Бонус доступен все 30 дней, включая дни без игры. Для проверки максимальных расходов выберите «Всегда максимум» и 100% получений. Если денег на вход не хватает, он довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня выводит всё сверх заданного остатка.</p>
+ <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Бонус доступен все 30 дней, включая дни без игры. Для проверки максимальных расходов выберите «Всегда максимум» и 100% получений. При нехватке баланса участник довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня он выводит всё сверх заданного остатка.</p>
  <p>В первом раунде новичка защита покрывает до 100 монет потери, в двух следующих — половину потери до 50 монет за раунд. Возвраты включены в расходы на бонусы.</p>
  <p>Предметы сразу продаются по номиналу. Цена цели расчётная. При одинаковом плане все выходят на выбранном участке и используют случайные схемы Пеленга.</p>
- <p>В смешанной модели 10% только получают бонус без взносов. Ещё 30% играют половину раундов с выходом не позже 4-го участка и схемой «Охват». 45% играют по плану со схемой «Баланс», 15% играют вдвое чаще со схемой «В точку». Профиль выбирается случайно на месяц. Исход определяется правилами конкретного раунда.</p><p> Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
- <button class="primary" type="submit">Рассчитать месяц</button>
+ <p>В смешанной модели 10% только получают бонус без взносов. Ещё 30% играют половину раундов с выходом не позже 4-го участка и схемой «Охват». 45% играют по плану со схемой «Баланс», 15% играют вдвое чаще со схемой «В точку». Профиль сохраняется на весь срок. Исход определяется правилами конкретного раунда.</p><p> Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
+ <p>Доля вернувшихся задаёт вероятность продолжить в следующем месяце. Ушедший выводит остаток с комиссией за счёт площадки. Баланс и использованная защита у остальных сохраняются. Лимит довнесений и постоянные расходы учитываются каждый месяц. Стоимость привлечения замены внесите в прочие расходы.</p>
+ <button class="primary" type="submit">Рассчитать прогноз</button>
  <div id="monthReport" aria-live="polite">${lastModel?.rev===S.rules.rev?lastModel.html:''}</div></form>`
 }
-function monthReport({summary:m,margin,lossPercent,positivePercent,budget,cohorts},c){
+function outlook(rows,c,fmt){
+ const final=rows.at(-1),first=rows[0]
+ const bound=Math.max(1,...rows.map(r=>Math.abs(r.net.avg)))
+ const sign=x=>'<b class="'+(x<0?'low':'gain')+'">'+(x>0?'+':'')+fmt(x)+'</b>'
+ const over=rows.find(r=>r.net.avg<0)
+ const spend=Math.floor(c.cost+first.net.p05)
+ return `<h2>Прогноз на ${c.months} мес. · ${num(c.runs)} прогонов</h2>
+ <div class="scoreline"><div>Итог за срок<strong>${sign(final.total.avg)}</strong></div><div>Риск убытка за срок<strong>${fmt(final.total.loss)}%</strong></div><div>Профилей к концу<strong>${fmt(final.active)}</strong></div></div>
+ <div class="netBars" aria-label="Средний результат каждого месяца">${rows.map(r=>{
+  const w=Math.abs(r.net.avg)/bound*50
+  return '<div><span>Мес. '+r.month+'</span><div><i style="width:'+w+'%;left:'+(r.net.avg<0?50-w:50)+'%;background:'+(r.net.avg<0?'#ff997e':'#7edfb7')+'"></i></div>'+sign(r.net.avg)+'</div>'
+ }).join('')}</div>
+ <p>${over?'Первый месяц с отрицательным средним результатом — '+over.month+'-й.':'Средний результат каждого месяца неотрицательный.'} В центральных 90% прогонов итог за весь срок от ${fmt(final.total.p05)} до ${fmt(final.total.p95)} мон.</p>
+ ${reportTable(['Мес.','Профили','Играли','В плюсе за месяц','Выводы','Итог месяца','Риск убытка','Накоплено'],rows.map(r=>[r.month,fmt(r.active),fmt(r.played),fmt(r.winners),fmt(r.cash),sign(r.net.avg),fmt(r.net.loss)+'%',sign(r.total.avg)]))}
+ <p>За весь срок в плюсе в среднем ${fmt(final.ahead)} из ${fmt(final.unique)} игравших. Учитываем и ушедших. В столбцы «Играли» и «В плюсе за месяц» входят только те, кто сыграл хотя бы один раунд за месяц. Первоначальный взнос и довнесения вычтены. Дробные числа — средние по прогонам.</p>
+ <p>При тех же результатах игр и комиссиях ${spend>=0?'ориентир для прочих расходов в первый месяц — до '+num(spend)+' мон. по 5-му процентилю.':'в нижних 5% случаев нет запаса даже при нулевых прочих расходах.'} В модели заложено ${num(c.cost)} мон. ежемесячно.</p>`
+}
+function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budget,cohorts},c){
  const fmt=v=>num(+v.toFixed(2))
  const cap=Math.max(0,Math.ceil(budget.p01)-1)
- return `<h2>${num(c.users)} игроков · ${num(c.runs)} прогонов</h2>
+ return `${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
- <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В худшем 1% месяцев результат не превышал ${fmt(m.net.p01)} мон.</p>
+ <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В нижнем 1% прогонов за первый месяц результат не превышал ${fmt(m.net.p01)} мон.</p>
  <h3>Бюджет на 30 дней</h3>
- <p class="${m.net.avg<=0?'low':''}">Стартовая защита обходится в среднем в ${fmt(m.rebates.avg)} мон. за месяц при доле новичков ${c.newcomers}%. ${m.net.avg<=0?'В этом сценарии расходы в среднем превышают доход.':''}</p>
+ <p class="${m.net.avg<=0?'low':''}">За первый месяц стартовая защита обходится в среднем в ${fmt(m.rebates.avg)} мон. при доле новичков ${c.newcomers}%. ${m.net.avg<=0?'В этом сценарии расходы в среднем превышают доход.':''}</p>
  <p>При максимуме ${num(budget.maxDaily)} мон. на человека в день общая сумма выдач ограничена ${num(budget.expense)} мон. за месяц для этой группы. Средняя точка безубыточности при ежедневной выдаче всем составляет ${fmt(budget.mean)} мон. на игрока в день.</p>
  <p>${cap?'По нижнему 1-му процентилю бюджета ориентир до '+num(cap)+' мон. в день.':'Даже без ежедневной выдачи в нижнем 1% прогонов нет запаса.'} Оценка сохраняет оборот и расходы текущего прогона. После изменения бонуса повторите расчёт. Прибыль не гарантирована.</p>
- ${reportTable(['Профиль','Игроков','В плюсе','Итог на игрока'],cohorts.map(g=>[g.name,fmt(g.players),fmt(g.positive),fmt(g.delta)]))}
+ ${reportTable(['Профиль','Участников','В плюсе','Итог на человека'],cohorts.map(g=>[g.name,fmt(g.players),fmt(g.positive),fmt(g.delta)]))}
  <p>Итог игрока учитывает все выводы, остаток и личные взносы. В результат площадки дополнительно входят её расходы.</p>
  ${reportTable(['За месяц','Среднее','5%','Медиана','95%'],Object.entries(indicators).map(([k,l])=>[l,...['avg','p05','median','p95'].map(p=>fmt(m[k][p]))]))}
  <p>Столбцы 5% и 95% показывают границы центральных 90% результатов. Границы считаются для каждой строки отдельно. Игрок в плюсе, если выводы и остаток превышают его взносы.</p>
- <p>Результат = взносы − выводы − остатки − расходы. Вывод при полном закрытии включает все остатки. В расчёте нет комиссии за гипотетическое закрытие. Это сценарий поведения, фактические показатели могут отличаться.</p>`
+ <p>В первом месяце результат = взносы − выводы − остатки − расходы. В остальных месяцах добавляется входящий остаток. Вывод при полном закрытии включает все остатки. В расчёте нет комиссии за гипотетическое закрытие. Это сценарий поведения, фактические показатели могут отличаться.</p>`
 }
 async function simulateMonth(form,b){
  const report=$('#monthReport'),submit=form.querySelector('[type=submit]')
@@ -1038,7 +1100,7 @@ async function simulateMonth(form,b){
  try{
   const result=await monteCarlo(S.rules,c,async(done,runs)=>{
    if(!form.isConnected||!submit.disabled)throw Error('Расчёт остановлен')
-   report.textContent='Считаем месяцы · '+num(done)+' / '+num(runs)
+   report.textContent='Считаем прогоны · '+num(done)+' / '+num(runs)
    await new Promise(resolve=>setTimeout(resolve,0))
   })
   if(!form.isConnected||!submit.disabled)return
@@ -1321,8 +1383,8 @@ document.addEventListener('click',e=>{
   case 'daily':send('daily',{},'Бонус начислен');break
   case 'join':send('join',{period:n,ends:S.draws[n].ends},'Вы участвуете');break
   case 'tab':tab=n;render();break
-  case 'basecase':case 'guestcase':
-   scenario=a==='guestcase'?{...baseline,gift:2500+S.starterValue,deposit:0,limit:0}:{...baseline}
+  case 'basecase':case 'maxcase':case 'guestcase':
+   scenario=a==='maxcase'?{...baseline,full:1}:a==='guestcase'?{...baseline,gift:2500+S.starterValue,deposit:0,limit:0}:{...baseline}
    lastModel=null;render();break
   case 'toggle':{const p=S.admin.codes[n];send('admin/code',{...p,enabled:!p.enabled});break}
   case 'logout':send('logout');break

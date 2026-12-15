@@ -156,3 +156,9 @@
  .welcome summary span{order:3;flex-basis:100%}
  .welcomeResult{font-size:12px}
 }
+.netBars{display:grid;gap:12px;padding:14px 0;border-block:1px solid #374149;font-variant-numeric:tabular-nums}
+.netBars>div{display:grid;grid-template-columns:58px minmax(0,1fr) minmax(88px,auto);align-items:center;gap:10px;font-size:13px}
+.netBars>div>div{height:16px;position:relative;background:linear-gradient(90deg,transparent calc(50% - .5px),#8695a3 50%,transparent calc(50% + .5px)),#202a30}
+.netBars i{position:absolute;top:3px;height:10px}
+.netBars b{text-align:right}
+@media(max-width:500px){.netBars>div{font-size:11px;gap:6px;grid-template-columns:46px minmax(0,1fr) minmax(80px,auto)}}

@@ -187,39 +187,57 @@ function overview(){
 let scenario={...baseline},lastModel=null
 function scenarioForm(){
  const pickMode=(k,a,b)=>`<select name="${k}"><option value="1" ${scenario[k]?'selected':''}>${a}</option><option value="0" ${scenario[k]?'':'selected'}>${b}</option></select>`
- const titles={users:'Активность',deposit:'Баланс и вывод',upgrade:'Режимы',runs:'Расчёт'}
+ const titles={users:'Активность',deposit:'Баланс и вывод',upgrade:'Режимы',months:'Возвращаемость и срок',runs:'Расчёт'}
  let fields=''
  for(const [k,l,,min,max] of scenarioFields){
   if(titles[k])fields+=(fields?'</div>':'')+'<h3>'+titles[k]+'</h3><div class="fields">'
   fields+=`<label>${l}<input type="number" name="${k}" min="${min}" max="${max}" value="${scenario[k]}" required></label>`
  }
- return `<form class="box tuning" data-form="simulation"><h2>Монте-Карло · один месяц</h2>
+ return `<form class="box tuning" data-form="simulation"><h2>Монте-Карло · экономика по месяцам</h2>
  <p>Все суммы в виртуальных монетах. Взносы и выводы условные. В демо нет платежей. За каждые 24 часа доступно ${num(S.rules.daily)} мон. и ещё ${num(S.rules.extraDaily)} с шансом ${S.rules.extraChance}%. Суммы меняются в настройках. Новые игроки получают защиту первых трёх раундов один раз.</p>
- <div class="row"><button type="button" data-a="basecase">Базовый сценарий</button><button type="button" data-a="guestcase">Старт гостя</button></div>
- <div class="fields"><label>Состав игроков${pickMode('mixed','Разные профили','Одинаковый план')}</label><label>Доплата при получении${pickMode('full','Всегда максимум','По шансу из настроек')}</label></div>
+ <div class="row"><button type="button" data-a="basecase">10 игровых дней</button><button type="button" data-a="maxcase">Максимум бонусов</button><button type="button" data-a="guestcase">Старт гостя</button></div>
+ <div class="fields"><label>Состав игроков${pickMode('mixed','Разные профили','Одинаковый план')}</label><label>Доплата при получении${pickMode('full','Всегда максимум','По шансу из настроек')}</label><label>После ухода участника${pickMode('refill','Приходит новичок','Без замены')}</label></div>
  ${fields}</div>
- <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Бонус доступен все 30 дней, включая дни без игры. Для проверки максимальных расходов выберите «Всегда максимум» и 100% получений. Если денег на вход не хватает, он довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня выводит всё сверх заданного остатка.</p>
+ <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Бонус доступен все 30 дней, включая дни без игры. Для проверки максимальных расходов выберите «Всегда максимум» и 100% получений. При нехватке баланса участник довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня он выводит всё сверх заданного остатка.</p>
  <p>В первом раунде новичка защита покрывает до 100 монет потери, в двух следующих — половину потери до 50 монет за раунд. Возвраты включены в расходы на бонусы.</p>
  <p>Предметы сразу продаются по номиналу. Цена цели расчётная. При одинаковом плане все выходят на выбранном участке и используют случайные схемы Пеленга.</p>
- <p>В смешанной модели 10% только получают бонус без взносов. Ещё 30% играют половину раундов с выходом не позже 4-го участка и схемой «Охват». 45% играют по плану со схемой «Баланс», 15% играют вдвое чаще со схемой «В точку». Профиль выбирается случайно на месяц. Исход определяется правилами конкретного раунда.</p><p> Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
- <button class="primary" type="submit">Рассчитать месяц</button>
+ <p>В смешанной модели 10% только получают бонус без взносов. Ещё 30% играют половину раундов с выходом не позже 4-го участка и схемой «Охват». 45% играют по плану со схемой «Баланс», 15% играют вдвое чаще со схемой «В точку». Профиль сохраняется на весь срок. Исход определяется правилами конкретного раунда.</p><p> Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
+ <p>Доля вернувшихся задаёт вероятность продолжить в следующем месяце. Ушедший выводит остаток с комиссией за счёт площадки. Баланс и использованная защита у остальных сохраняются. Лимит довнесений и постоянные расходы учитываются каждый месяц. Стоимость привлечения замены внесите в прочие расходы.</p>
+ <button class="primary" type="submit">Рассчитать прогноз</button>
  <div id="monthReport" aria-live="polite">${lastModel?.rev===S.rules.rev?lastModel.html:''}</div></form>`
 }
-function monthReport({summary:m,margin,lossPercent,positivePercent,budget,cohorts},c){
+function outlook(rows,c,fmt){
+ const final=rows.at(-1),first=rows[0]
+ const bound=Math.max(1,...rows.map(r=>Math.abs(r.net.avg)))
+ const sign=x=>'<b class="'+(x<0?'low':'gain')+'">'+(x>0?'+':'')+fmt(x)+'</b>'
+ const over=rows.find(r=>r.net.avg<0)
+ const spend=Math.floor(c.cost+first.net.p05)
+ return `<h2>Прогноз на ${c.months} мес. · ${num(c.runs)} прогонов</h2>
+ <div class="scoreline"><div>Итог за срок<strong>${sign(final.total.avg)}</strong></div><div>Риск убытка за срок<strong>${fmt(final.total.loss)}%</strong></div><div>Профилей к концу<strong>${fmt(final.active)}</strong></div></div>
+ <div class="netBars" aria-label="Средний результат каждого месяца">${rows.map(r=>{
+  const w=Math.abs(r.net.avg)/bound*50
+  return '<div><span>Мес. '+r.month+'</span><div><i style="width:'+w+'%;left:'+(r.net.avg<0?50-w:50)+'%;background:'+(r.net.avg<0?'#ff997e':'#7edfb7')+'"></i></div>'+sign(r.net.avg)+'</div>'
+ }).join('')}</div>
+ <p>${over?'Первый месяц с отрицательным средним результатом — '+over.month+'-й.':'Средний результат каждого месяца неотрицательный.'} В центральных 90% прогонов итог за весь срок от ${fmt(final.total.p05)} до ${fmt(final.total.p95)} мон.</p>
+ ${reportTable(['Мес.','Профили','Играли','В плюсе за месяц','Выводы','Итог месяца','Риск убытка','Накоплено'],rows.map(r=>[r.month,fmt(r.active),fmt(r.played),fmt(r.winners),fmt(r.cash),sign(r.net.avg),fmt(r.net.loss)+'%',sign(r.total.avg)]))}
+ <p>За весь срок в плюсе в среднем ${fmt(final.ahead)} из ${fmt(final.unique)} игравших. Учитываем и ушедших. В столбцы «Играли» и «В плюсе за месяц» входят только те, кто сыграл хотя бы один раунд за месяц. Первоначальный взнос и довнесения вычтены. Дробные числа — средние по прогонам.</p>
+ <p>При тех же результатах игр и комиссиях ${spend>=0?'ориентир для прочих расходов в первый месяц — до '+num(spend)+' мон. по 5-му процентилю.':'в нижних 5% случаев нет запаса даже при нулевых прочих расходах.'} В модели заложено ${num(c.cost)} мон. ежемесячно.</p>`
+}
+function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budget,cohorts},c){
  const fmt=v=>num(+v.toFixed(2))
  const cap=Math.max(0,Math.ceil(budget.p01)-1)
- return `<h2>${num(c.users)} игроков · ${num(c.runs)} прогонов</h2>
+ return `${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
- <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В худшем 1% месяцев результат не превышал ${fmt(m.net.p01)} мон.</p>
+ <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В нижнем 1% прогонов за первый месяц результат не превышал ${fmt(m.net.p01)} мон.</p>
  <h3>Бюджет на 30 дней</h3>
- <p class="${m.net.avg<=0?'low':''}">Стартовая защита обходится в среднем в ${fmt(m.rebates.avg)} мон. за месяц при доле новичков ${c.newcomers}%. ${m.net.avg<=0?'В этом сценарии расходы в среднем превышают доход.':''}</p>
+ <p class="${m.net.avg<=0?'low':''}">За первый месяц стартовая защита обходится в среднем в ${fmt(m.rebates.avg)} мон. при доле новичков ${c.newcomers}%. ${m.net.avg<=0?'В этом сценарии расходы в среднем превышают доход.':''}</p>
  <p>При максимуме ${num(budget.maxDaily)} мон. на человека в день общая сумма выдач ограничена ${num(budget.expense)} мон. за месяц для этой группы. Средняя точка безубыточности при ежедневной выдаче всем составляет ${fmt(budget.mean)} мон. на игрока в день.</p>
  <p>${cap?'По нижнему 1-му процентилю бюджета ориентир до '+num(cap)+' мон. в день.':'Даже без ежедневной выдачи в нижнем 1% прогонов нет запаса.'} Оценка сохраняет оборот и расходы текущего прогона. После изменения бонуса повторите расчёт. Прибыль не гарантирована.</p>
- ${reportTable(['Профиль','Игроков','В плюсе','Итог на игрока'],cohorts.map(g=>[g.name,fmt(g.players),fmt(g.positive),fmt(g.delta)]))}
+ ${reportTable(['Профиль','Участников','В плюсе','Итог на человека'],cohorts.map(g=>[g.name,fmt(g.players),fmt(g.positive),fmt(g.delta)]))}
  <p>Итог игрока учитывает все выводы, остаток и личные взносы. В результат площадки дополнительно входят её расходы.</p>
  ${reportTable(['За месяц','Среднее','5%','Медиана','95%'],Object.entries(indicators).map(([k,l])=>[l,...['avg','p05','median','p95'].map(p=>fmt(m[k][p]))]))}
  <p>Столбцы 5% и 95% показывают границы центральных 90% результатов. Границы считаются для каждой строки отдельно. Игрок в плюсе, если выводы и остаток превышают его взносы.</p>
- <p>Результат = взносы − выводы − остатки − расходы. Вывод при полном закрытии включает все остатки. В расчёте нет комиссии за гипотетическое закрытие. Это сценарий поведения, фактические показатели могут отличаться.</p>`
+ <p>В первом месяце результат = взносы − выводы − остатки − расходы. В остальных месяцах добавляется входящий остаток. Вывод при полном закрытии включает все остатки. В расчёте нет комиссии за гипотетическое закрытие. Это сценарий поведения, фактические показатели могут отличаться.</p>`
 }
 async function simulateMonth(form,b){
  const report=$('#monthReport'),submit=form.querySelector('[type=submit]')
@@ -230,7 +248,7 @@ async function simulateMonth(form,b){
  try{
   const result=await monteCarlo(S.rules,c,async(done,runs)=>{
    if(!form.isConnected||!submit.disabled)throw Error('Расчёт остановлен')
-   report.textContent='Считаем месяцы · '+num(done)+' / '+num(runs)
+   report.textContent='Считаем прогоны · '+num(done)+' / '+num(runs)
    await new Promise(resolve=>setTimeout(resolve,0))
   })
   if(!form.isConnected||!submit.disabled)return
@@ -535,8 +553,8 @@ document.addEventListener('click',e=>{
   case 'daily':send('daily',{},'Бонус начислен');break
   case 'join':send('join',{period:n,ends:S.draws[n].ends},'Вы участвуете');break
   case 'tab':tab=n;render();break
-  case 'basecase':case 'guestcase':
-   scenario=a==='guestcase'?{...baseline,gift:2500+S.starterValue,deposit:0,limit:0}:{...baseline}
+  case 'basecase':case 'maxcase':case 'guestcase':
+   scenario=a==='maxcase'?{...baseline,full:1}:a==='guestcase'?{...baseline,gift:2500+S.starterValue,deposit:0,limit:0}:{...baseline}
    lastModel=null;render();break
   case 'toggle':{const p=S.admin.codes[n];send('admin/code',{...p,enabled:!p.enabled});break}
   case 'logout':send('logout');break

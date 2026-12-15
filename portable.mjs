@@ -1,4 +1,4 @@
-import {checkPayouts,dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
+import {upgradeBonus,checkPayouts,dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
 // Standalone browser simulator. No remote requests, credentials or real wallet.
 import {withWelcome,dailyPrize,quote,upgradeResult,addCoins,message,sample,cargo,sum,failure,rates,weights} from './public/math.mjs'
 import {echo,validArray} from './public/economy.mjs'
@@ -24,11 +24,8 @@ export function demoStore(storage,items,starter){
   if(path==='reset'){storage.removeItem(key);return}
   const before=storage.getItem(key)
   const u=JSON.parse(before||'null')||create()
-  const migrate=u.options&&u.options.extraDaily===undefined
-  if(migrate){
-   const bonus=u.options.daily===250?dailyDefaults:{extraDaily:0,extraChance:0}
-   u.options={...u.options,...bonus,rev:u.options.rev+1}
-  }
+  const migrate=u.options&&upgradeBonus(u.options)
+  if(migrate)u.options={...u.options,...migrate,rev:u.options.rev+1}
   let options={...defaults,...u.options}
   const conflict=()=>{throw Object.assign(Error('Состояние изменилось. Проверьте сумму и выбор.'),{status:409})}
   if(path!=='state'&&b.last!==undefined&&b.last!==(u.events[0]?.id||0))conflict()

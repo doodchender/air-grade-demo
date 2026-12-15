@@ -21,7 +21,7 @@ export function validateSettings(b,check){
  check(integer(b.radar,76,100),'Коэффициент Пеленга от 76 до 100%')
  const {extraDaily,extraChance}=b
  check(integer(extraDaily,0,100000)&&integer(extraChance,0,100),'Проверьте сумму и шанс доплаты')
- return {extraDaily,extraChance,cashback,chances,multipliers,rates,weights,radar:b.radar}
+ return {bonusVersion:2,extraDaily,extraChance,cashback,chances,multipliers,rates,weights,radar:b.radar}
 }
 export const activityDefaults={online:true,feed:true,min:72,max:128,seconds:6}
 export function validateActivity({online,feed,min,max,seconds},check){
@@ -71,18 +71,24 @@ export function settledStats(events){
  })
 }
 
-export const dailyDefaults={daily:5,extraDaily:3,extraChance:20}
+export const dailyDefaults={daily:1,extraDaily:1,extraChance:20,bonusVersion:2}
+export function upgradeBonus(s){
+ if(s.bonusVersion===2)return null
+ if((s.extraDaily===undefined&&s.daily===250)||(s.daily===5&&s.extraDaily===3&&s.extraChance===20))return dailyDefaults
+ return {daily:s.daily,extraDaily:s.extraDaily??0,extraChance:s.extraChance??0,bonusVersion:2}
+}
 export const scenarioFields=[
- ['users','Игроки',100,1,1000],['days','Игровых дней из 30',20,1,30],['rounds','Раундов в игровой день',10,1,100],
+ ['users','Профили на старте',100,1,1000],['days','Игровых дней из 30',10,1,30],['rounds','Раундов в игровой день',10,1,100],
  ['stake','Вход в раунд',100,10,10000],['deposit','Первый взнос',2500,0,1000000],['gift','Бесплатный старт на игрока',0,0,1000000],['topup','Повторный взнос',1000,0,1000000],
  ['limit','Лимит довнесений за месяц',2,0,30],['keep','Оставлять к концу дня',2500,0,1000000],
  ['claim','Получают бонус за день, %',100,0,100],['fee','Расход на вывод, %',5,0,100],['cost','Прочие расходы за месяц',30000,0,100000000],
  ['upgrade','Апгрейд, % раундов',50,0,100],['air','Аирдроп, % раундов',25,0,100],['multiple','Цена цели, × вход',2,2,100],['step','Выход на участке',7,1,7],
- ['newcomers','Новых среди играющих, %',100,0,100],
- ['runs','Прогонов',2000,100,10000],['seed','Зерно симуляции',4217,1,2147483647]
+ ['newcomers','Новичков в первый месяц, %',100,0,100],
+ ['months','Горизонт, мес.',6,1,12],['retention','Возвращаются в следующий месяц, %',80,0,100],
+ ['runs','Прогонов',1000,100,10000],['seed','Зерно симуляции',4217,1,2147483647]
 ]
-export const baseline={...Object.fromEntries(scenarioFields.map(([key,,value])=>[key,value])),mixed:1,full:1}
-export const indicators={net:'Результат после затрат',gross:'Игровой доход',volume:'Оборот',paid:'Выплаты в игре',incoming:'Взносы игроков',outgoing:'Выводы за месяц',liability:'Остатки у игроков',exposure:'Выводы с полным закрытием',bonus:'Все бонусы и защита',rebates:'Из них защита новичков',claims:'Получений за месяц',extras:'Выпало доплат',costs:'Расходы',sessions:'Сыграно раундов',more:'Игроков с довнесением',cashed:'Игроков с выводом',up:'Игроков в плюсе',even:'Игроков в нуле',down:'Игроков в минусе',short:'Не доиграли план'}
+export const baseline={...Object.fromEntries(scenarioFields.map(([key,,value])=>[key,value])),mixed:1,full:0,refill:0}
+export const indicators={net:'Результат после затрат',gross:'Игровой доход',volume:'Оборот',paid:'Выплаты в игре',incoming:'Взносы игроков',outgoing:'Выводы за месяц',liability:'Остатки у игроков',exposure:'Выводы с полным закрытием',bonus:'Все бонусы и защита',rebates:'Из них защита новичков',claims:'Получений за месяц',extras:'Выпало доплат',costs:'Расходы',sessions:'Сыграно раундов',more:'Игроков с довнесением',cashed:'Игроков с выводом',up:'Всех профилей в плюсе',even:'Всех профилей в нуле',down:'Всех профилей в минусе',short:'Не доиграли план'}
 // Only simulation behaviour differs by profile. Live draws never use player history.
 const profiles=[
  {name:'Только бонус',weight:10,pace:0,layout:0},
@@ -93,10 +99,10 @@ const profiles=[
 export async function monteCarlo(s,c=baseline,progress){
  for(const [key,label,,min,max] of scenarioFields)
   if(!Number.isInteger(c[key])||c[key]<min||c[key]>max)throw Error('Проверьте поле «'+label+'»')
- const {stake,users,rounds,days,runs,step,mixed,full}=c
- if(![0,1].includes(mixed)||![0,1].includes(full))throw Error('Проверьте режим расчёта')
+ const {stake,users,rounds,days,runs,step,mixed,full,months}=c
+ if(![0,1].includes(c.refill)||![0,1].includes(mixed)||![0,1].includes(full))throw Error('Проверьте режим расчёта')
  if(c.upgrade+c.air>100)throw Error('Суммарная доля режимов выше 100%')
- if(users*rounds*days*runs>300000000||users*runs>1500000)throw Error('Уменьшите число игроков, прогонов или раундов')
+ if(users*rounds*days*runs*months>650000000||users*runs*months>6000000)throw Error('Уменьшите горизонт, число игроков, прогонов или раундов')
  const price=stake*c.multiple,q=quote(stake,price,s)
  if(c.upgrade&&!q.valid)throw Error('Цена цели не подходит для текущего лимита шанса')
  const {daily,extraDaily=0,extraChance=0}=s
@@ -114,72 +120,113 @@ export async function monteCarlo(s,c=baseline,progress){
  const bet=units(stake),basePay=units(daily),extraPay=units(extraDaily),keep=units(c.keep),top=units(c.topup)
  let losses=0,nonPositive=0
  const budgets=[]
+ const history=Array.from({length:months},()=>({active:0,played:0,winners:0,unique:0,ahead:0,net:[],total:[],rebates:0,cash:0,balance:0,volume:0,entered:0}))
+ const projectSeed=(index,month)=>(c.seed+Math.imul(index,0x9E3779B1)+Math.imul(month,0x243f6a89))|0
  for(let run=0;run<runs;run++){
-  let incoming=0,rebates=0,bonus=units(c.gift)*users,outgoing=0,liability=0,paid=0,sessions=0,more=0,cashed=0,up=0,even=0,short=0,claims=0,extras=0
-  for(let i=0;i<users;i++){
-   // Separate streams per participant so changing a bonus does not redraw everyone else's month.
-   const id=(c.seed+Math.imul(run*users+i,0x9E3779B1))|0
-   const behaviour=scenarioRandom(id),rng=scenarioRandom(id^0x547fe8a1),rewards=scenarioRandom(id^0x171babc3)
-   const profile=behaviour()*100
-   let idx=0,bound=groups[0].weight
-   while(profile>=bound)bound+=groups[++idx].weight
-   const group=groups[idx],{plan,layout,flightPay,survive}=group
-   const protectedStart=c.newcomers===100||(c.newcomers>0&&scenarioRandom(id^0x4824c703)()*100<c.newcomers)
-   const initial=plan?units(c.deposit):0
-   incoming+=initial
-   let wallet=initial+units(c.gift),added=0,taken=0,count=0,daysLeft=days
-   for(let day=0;day<30;day++){
-    const claim=rewards()*100<c.claim,lucky=rewards()*100<extraChance
-    if(claim){
-     const extra=extraPay&&extraChance&&(full||lucky)?extraPay:0
-     wallet+=basePay+extra;bonus+=basePay+extra;claims++
-     if(extra)extras++
+  const seats=new Array(users)
+  let cumulative=0,unique=0,ahead=0,opening=0
+  for(let month=0;month<months;month++){
+   let active=0,entered=0,played=0,winners=0,incoming=0,rebates=0,bonus=0,outgoing=0,liability=0,paid=0,sessions=0,more=0,cashed=0,up=0,even=0,short=0,claims=0,extras=0
+   for(let i=0;i<users;i++){
+    let p=seats[i]
+    if(month&&!p)continue
+    const id=projectSeed(run*users+i,month)
+    // Departure happens before the next month. Cash out the balance once, including the fee.
+    if(month&&scenarioRandom(id^0x5ca7a9bf)()*100>=c.retention){
+     outgoing+=p.wallet
+     seats[i]=p=null
+     if(!c.refill)continue
     }
-    const play=behaviour()*(30-day)<daysLeft
-    if(play)daysLeft--
-    if(play)for(let n=0;n<plan;n++){
-     while(wallet<bet&&added<c.limit&&top){wallet+=top;incoming+=top;added++}
-     if(wallet<bet)break
-     const m=rng()*100,r=rng()
-     const pay=m<c.upgrade?(r*q.size<q.threshold?paidWin:paidLoss):
-       m<c.upgrade+c.air?(r<survive?flightPay:0):payouts[layout===null?Math.floor(r*48):layout*12+Math.floor(r*12)]
-     const rebate=protectedStart&&count<3?welcomeUnits(count+1,bet,pay):0
-     wallet+=pay+rebate-bet;paid+=pay;count++
-     rebates+=rebate;bonus+=rebate
+    const behaviour=scenarioRandom(id),rng=scenarioRandom(id^0x547fe8a1),rewards=scenarioRandom(id^0x171babc3)
+    const profile=behaviour()*100
+    let initial=0
+    const carried=p?.wallet??0
+    if(!p){
+     let idx=0,bound=groups[0].weight
+     while(profile>=bound)bound+=groups[++idx].weight
+     const group=groups[idx]
+     const protectedStart=month>0||c.newcomers===100||(c.newcomers>0&&scenarioRandom(id^0x4824c703)()*100<c.newcomers)
+     initial=group.plan?units(c.deposit):0
+     incoming+=initial;bonus+=units(c.gift);entered++
+     seats[i]=p={group,protectedStart,wallet:initial+units(c.gift),games:0,delta:0}
     }
-    const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0
-    wallet-=cash;taken+=cash
+    active++
+    const {group}=p
+    const {plan,layout,flightPay,survive}=group
+    let wallet=p.wallet,added=0,taken=0,count=0,daysLeft=days
+    for(let day=0;day<30;day++){
+     const claim=rewards()*100<c.claim,lucky=rewards()*100<extraChance
+     if(claim){
+      const extra=extraPay&&extraChance&&(full||lucky)?extraPay:0
+      wallet+=basePay+extra;bonus+=basePay+extra;claims++
+      if(extra)extras++
+     }
+     const play=behaviour()*(30-day)<daysLeft
+     if(play)daysLeft--
+     if(play)for(let n=0;n<plan;n++){
+      while(wallet<bet&&added<c.limit&&top){wallet+=top;incoming+=top;added++}
+      if(wallet<bet)break
+      const m=rng()*100,r=rng()
+      const pay=m<c.upgrade?(r*q.size<q.threshold?paidWin:paidLoss):
+        m<c.upgrade+c.air?(r<survive?flightPay:0):payouts[layout===null?Math.floor(r*48):layout*12+Math.floor(r*12)]
+      const slot=p.games+count+1
+      const rebate=p.protectedStart&&slot<=3?welcomeUnits(slot,bet,pay):0
+      wallet+=pay+rebate-bet;paid+=pay;count++
+      rebates+=rebate;bonus+=rebate
+     }
+     const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0
+     wallet-=cash;taken+=cash
+    }
+    sessions+=count;outgoing+=taken;liability+=wallet
+    if(count<plan*days)short++
+    if(taken)cashed++
+    if(added)more++
+    const delta=taken+wallet-carried-initial-added*top
+    if(delta>0)up++
+    if(delta===0)even++
+    if(count){played++;winners+=Number(delta>0)}
+    // Departed players remain in lifetime statistics. Bonus-only profiles are never counted as players.
+    if(!p.games&&count)unique++
+    if(p.games&&p.delta>0)ahead--
+    p.delta+=delta;p.games+=count;p.wallet=wallet
+    if(p.games&&p.delta>0)ahead++
+    if(!month){
+     group.players++;group.positive+=Number(delta>0);group.profit+=delta;group.games+=count
+    }
    }
-   sessions+=count;outgoing+=taken;liability+=wallet
-   if(count<plan*days)short++
-   if(taken)cashed++
-   if(added)more++
-   const delta=taken+wallet-initial-added*top
-   if(delta>0)up++
-   if(delta===0)even++
-   group.players++;group.positive+=Number(delta>0);group.profit+=delta;group.games+=count
+   const volume=sessions*bet,gross=volume-paid,costs=units(c.cost)+Math.round(outgoing*c.fee/100)
+   if(opening+incoming-outgoing-liability!==gross-bonus)throw Error('Нарушен баланс модели')
+   opening=liability
+   const net=gross-bonus-costs
+   cumulative+=net
+   const row=history[month]
+   row.active+=active;row.entered+=entered;row.played+=played;row.winners+=winners;row.unique+=unique;row.ahead+=ahead
+   row.rebates+=coins(rebates);row.balance+=coins(liability);row.cash+=coins(outgoing);row.volume+=coins(volume)
+   row.net.push(coins(net));row.total.push(coins(cumulative))
+   if(month)continue
+   if(net<0)losses++
+   if(net<=0)nonPositive++
+   budgets.push(coins(gross-costs-rebates-units(c.gift)*users)/(users*30))
+   const record={sessions,more,cashed,up,even,down:users-up-even,short,claims,extras}
+   for(const [k,v] of Object.entries({net,gross,volume,paid,incoming,outgoing,liability,rebates,exposure:outgoing+liability,bonus,costs}))record[k]=coins(v)
+   for(const k in samples)samples[k].push(record[k])
   }
-  const volume=sessions*bet,gross=volume-paid,costs=units(c.cost)+Math.round(outgoing*c.fee/100)
-  if(incoming-outgoing-liability!==gross-bonus)throw Error('Нарушен баланс модели')
-  const net=gross-bonus-costs
-  if(net<0)losses++
-  if(net<=0)nonPositive++
-  budgets.push(coins(gross-costs-rebates-units(c.gift)*users)/(users*30))
-  const record={sessions,more,cashed,up,even,down:users-up-even,short,claims,extras}
-  for(const [k,v] of Object.entries({net,gross,volume,paid,incoming,outgoing,liability,rebates,exposure:outgoing+liability,bonus,costs}))record[k]=coins(v)
-  for(const k in samples)samples[k].push(record[k])
-  if(progress&&(run+1)%Math.max(1,Math.floor(runs/40))===0)await progress(run+1,runs)
+  if(progress&&(run+1)%Math.max(1,Math.floor(runs/100))===0)await progress(run+1,runs)
  }
- const summary={}
- for(const [k,a] of Object.entries(samples)){
+ function stats(a){
   a.sort((x,y)=>x-y)
   const at=p=>a[Math.ceil(runs*p)-1]
-  summary[k]={avg:sum(a)/runs,p01:at(.01),p05:at(.05),median:at(.5),p95:at(.95)}
+  return {avg:sum(a)/runs,p01:at(.01),p05:at(.05),median:at(.5),p95:at(.95),loss:100*a.filter(v=>v<0).length/runs}
  }
+ const timeline=history.map(({net,total,...sums},index)=>({
+  month:index+1,net:stats(net),total:stats(total),
+  ...Object.fromEntries(Object.entries(sums).map(([k,v])=>[k,v/runs]))
+ }))
+ const summary=Object.fromEntries(Object.entries(samples).map(([key,a])=>[key,stats(a)]))
  const games=sum(groups.map(g=>g.games))
  const margin=games?sum(groups.map(g=>g.games*g.margin))/games:0
  const cohorts=groups.map(g=>({name:g.name,players:g.players/runs,positive:g.positive/runs,delta:g.players?coins(g.profit)/g.players:0}))
  budgets.sort((a,b)=>a-b)
  const budget={mean:sum(budgets)/runs,p01:budgets[Math.ceil(runs*.01)-1],maxDaily,expense:users*30*maxDaily}
- return {summary,margin,lossPercent:100*losses/runs,positivePercent:100*(runs-nonPositive)/runs,budget,cohorts}
+ return {timeline,summary,margin,lossPercent:100*losses/runs,positivePercent:100*(runs-nonPositive)/runs,budget,cohorts}
 }
