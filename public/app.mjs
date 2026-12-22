@@ -1,5 +1,5 @@
 import {localRounds,mixRounds} from './community.mjs'
-import {referralView,inviteCode,crewEstimate} from './referrals.mjs'
+import {referralView,inviteCode,updateCrewExample} from './referrals.mjs'
 import {isOrbit} from './economy.mjs'
 import {playerView,playerEditor,providerMark,providers} from './profile.mjs'
 import {scenarioFields,baseline,monteCarlo,indicators,activityAt,settledStats} from './operations.mjs'
@@ -259,7 +259,7 @@ function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budg
  return `${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
  <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В нижнем 1% прогонов за первый месяц результат не превышал ${fmt(m.net.p01)} мон.</p>
- <p>Реферальные выплаты уже вычтены. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. Половина накопленного проигрыша округляется вниз до целой монеты. В демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
+ <p>Реферальные выплаты уже вычтены. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. Из них в среднем ${fmt(m.partnerAdjustment.avg)} мон. выплачено сверх текущей доли после перерасчёта. Эта разница остаётся расходом и повторно не вычитается. В демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
  <h3>Бюджет на 30 дней</h3>
  <p class="${m.net.avg<=0?'low':''}">За первый месяц стартовая защита обходится в среднем в ${fmt(m.rebates.avg)} мон. при доле новичков ${c.newcomers}%. ${m.net.avg<=0?'В этом сценарии расходы в среднем превышают доход.':''}</p>
  <p>При максимуме ${num(budget.maxDaily)} мон. на человека в день общая сумма выдач ограничена ${num(budget.expense)} мон. за месяц для этой группы. Средняя точка безубыточности при ежедневной выдаче всем составляет ${fmt(budget.mean)} мон. на игрока в день.</p>
@@ -559,6 +559,7 @@ document.addEventListener('click',e=>{
     else select()
     break
   }
+  case 'crewcase':updateCrewExample(n,cost,num);break
   case 'refreshref':send('state',{},'Расчёт обновлён');break
   case 'commission':send('commission',{},'Монеты зачислены');break
   case 'editplayer':modal('Изменить профиль',playerEditor(S,{esc,image}));break
@@ -627,10 +628,8 @@ document.addEventListener('input',e=>{
  if(x.closest('[data-form=simulation]')){lastModel=null;$('#monthReport').textContent='Запустите расчёт для новых значений';return}
  if(x.closest('[data-form=settings]'))forecast()
  if(x.id.startsWith('sim'))compute(S)
- if(['crewLoss','crewOut','crewPaid'].includes(x.id)){
-  const estimate=crewEstimate(...['#crewLoss','#crewOut','#crewPaid'].map(k=>$(k).valueAsNumber))
-  $('#crewAmount').textContent=estimate?num(estimate.loss):'—'
-  $('#crewAward').innerHTML=estimate?cost(estimate.payment):'—'
+ if(['crewLoss','crewOut','crewAssets','crewPaid'].includes(x.id)){
+  updateCrewExample(null,cost,num)
   return
  }
  if(x.name==='signal'){radarState.stake=+x.value;updatePay(S,cost)}

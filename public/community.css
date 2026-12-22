@@ -127,3 +127,14 @@ form[data-form=balance] select,form[data-form=balance] input{flex:1 1 158px}
 @media(max-height:770px){.grid{max-height:calc(var(--row) * 2 + 8px)}}
 .tuning>.row{flex-wrap:wrap}
 @media(max-width:450px){.crewStats{gap:10px}.crewStats>div{font-size:11px}}
+.crewCases{display:flex;flex-wrap:wrap;gap:6px}
+.crewCases button{font-size:12px;padding:9px 10px;border:1px solid #416079;background:#21394a;color:#c5dceb}
+.crewCases button[aria-pressed=true]{color:#a6f4df;background:#173d3d;border-color:#68cdb6}
+.crewInfo{border-top:1px solid #375167;margin-top:24px;padding-top:22px}
+.crewInfo b{color:#8cead4}
+.crewInfo p,#crewNote{font-size:13px;font-weight:500;line-height:1.55;color:#b9cfde}
+.crewInfo p{margin-top:10px}
+.crewTotals{display:grid;grid-template-columns:1fr minmax(0,40%);align-items:center;gap:11px 8px;padding:14px;background:#10202d;border-radius:8px;color:#b9cfde;font-size:13px}
+.crewTotals output{text-align:right;font-size:15px;color:#eff8ff;font-variant-numeric:tabular-nums}
+.crewTotals #crewCorrection{color:#ffbb83}
+@media(max-width:520px){.crewTotals{padding:10px;font-size:12px}.crewTotals output{font-size:14px}.crewCases button{font-size:11px}}

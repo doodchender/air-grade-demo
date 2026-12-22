@@ -6,6 +6,16 @@ export function partnerShare(netUnits,alreadyPaid=0){
  if(!Number.isSafeInteger(netUnits)||!Number.isSafeInteger(alreadyPaid)||alreadyPaid<0)throw Error('Проверьте сумму')
  return Math.max(0,Math.floor(netUnits/units(2))-alreadyPaid)
 }
+// Recompute from lifetime totals. A correction is a comparison with past payments,
+// not a new debit to post each time the profile is read.
+export function partnerPosition(netUnits,paid,closed){
+ const share=partnerShare(netUnits)
+ const difference=share-paid
+ if(!Number.isSafeInteger(paid)||paid<0)throw Error('Проверьте начисления')
+ return {loss:coins(Math.max(0,netUnits)),share,
+  correction:Math.max(0,-difference),held:closed?0:Math.max(0,difference),
+  payment:closed?Math.max(0,difference):0}
+}
 export function publicRound({kind,ts,details:d},name){
  if(!['win','loss','crash','delivery','radar'].includes(kind))return null
  const upgrade=kind==='win'||kind==='loss'

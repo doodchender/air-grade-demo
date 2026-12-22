@@ -68,6 +68,16 @@ function partnerShare(netUnits,alreadyPaid=0){
  if(!Number.isSafeInteger(netUnits)||!Number.isSafeInteger(alreadyPaid)||alreadyPaid<0)throw Error('Проверьте сумму')
  return Math.max(0,Math.floor(netUnits/units(2))-alreadyPaid)
 }
+// Recompute from lifetime totals. A correction is a comparison with past payments,
+// not a new debit to post each time the profile is read.
+function partnerPosition(netUnits,paid,closed){
+ const share=partnerShare(netUnits)
+ const difference=share-paid
+ if(!Number.isSafeInteger(paid)||paid<0)throw Error('Проверьте начисления')
+ return {loss:coins(Math.max(0,netUnits)),share,
+  correction:Math.max(0,-difference),held:closed?0:Math.max(0,difference),
+  payment:closed?Math.max(0,difference):0}
+}
 function publicRound({kind,ts,details:d},name){
  if(!['win','loss','crash','delivery','radar'].includes(kind))return null
  const upgrade=kind==='win'||kind==='loss'
@@ -126,10 +136,31 @@ function inviteCode(){
  const raw=new URLSearchParams(location.search||'').get('ref')?.toUpperCase()
  return /^[A-F0-9]{16}$/.test(raw)?raw:''
 }
-function crewEstimate(incoming,outgoing,previous){
- if(![incoming,outgoing,previous].every(n=>Number.isSafeInteger(n)&&n>=0&&Number.isSafeInteger(units(n))))return null
- const loss=Math.max(0,incoming-outgoing)
- return {loss,payment:partnerShare(units(loss),previous)}
+const crewExamples=[
+ ['1 · Потеря',5000,0,0,0,'Игрок внёс 5 000 и потерял всё. Награду ещё не забрали.'],
+ ['2 · Взнос',8000,0,3000,2500,'Награду забрали. Игрок внёс ещё 3 000. Взнос и баланс выросли одинаково.'],
+ ['3 · Выигрыш',8000,0,6000,2500,'Игрок увеличил 3 000 до 6 000. Выигрыш сократил общую потерю до 2 000.'],
+ ['4 · Вывод',8000,6000,0,2500,'Игрок вывел все 6 000. Они перешли из остатка в выводы. Потеря осталась прежней.'],
+ ['5 · Новая потеря',12000,6000,0,2500,'Игрок внёс ещё 4 000 и потерял их. За всё время потеря составила 6 000. Из доли 3 000 уже выплачено 2 500.']
+]
+function crewEstimate(incoming,outgoing,assets,previous){
+ if(![incoming,outgoing,assets,previous].every(n=>Number.isSafeInteger(n)&&n>=0&&Number.isSafeInteger(units(n))))return null
+ const net=units(incoming)-units(outgoing)-units(assets)
+ if(!Number.isSafeInteger(net))return null
+ return partnerPosition(net,previous,assets===0)
+}
+function updateCrewExample(index,cost,num){
+ const ids=['crewLoss','crewOut','crewAssets','crewPaid']
+ const fields=ids.map(id=>document.querySelector('#'+id))
+ const preset=crewExamples[index]
+ if(preset)fields.forEach((f,i)=>f.value=preset[i+1])
+ document.querySelectorAll('.crewCases button').forEach((el,i)=>el.setAttribute('aria-pressed',String(i===index)))
+ const result=crewEstimate(...fields.map(f=>f.valueAsNumber))
+ const set=(id,v)=>{document.querySelector('#'+id).textContent=v}
+ set('crewNote',preset?.[5]||'Укажите суммы за всё время для одного игрока.')
+ for(const [id,k] of [['crewAmount','loss'],['crewShare','share'],['crewCorrection','correction'],['crewHeld','held']])
+  set(id,result?num(result[k]):'—')
+ document.querySelector('#crewAward').innerHTML=result?cost(result.payment):'—'
 }
 function referralView(s,{cost,esc,icon,num}){
  const r=s.referral||{},demo=s.portable
@@ -144,18 +175,28 @@ function referralView(s,{cost,esc,icon,num}){
  <p><b>50%</b> от чистого проигрыша приглашённого игрока. При потере 50 000 монет награда составит 25 000.</p>
  ${code?`<div class="share"><input aria-label="Ссылка на приглашение" readonly value="${esc(link)}" id="crewUrl"><button class="primary" data-a="copyinvite">Копировать</button></div>`:`<a class="signCrew" href="/account${inviteCode()?'?ref='+inviteCode():''}">Войти и получить ссылку ↗</a>`}
  <small>${demo?'Демо-ссылка открывает пример. Привязка и начисления работают на сервере.':code?'Ваш код · '+code:'Сначала войдите через Steam, Telegram или Google.'}</small></div></div>
- ${demo?'':`<div class="crewStats"><div>Приглашено<b>${r.invited||0}</b></div><div>Начислено${cost(r.earned||0)}</div><div>Доступно${cost(r.available||0)}</div><button data-a="refreshref">Обновить</button><button class="primary" data-a="commission" ${r.available?'':'disabled'}>Забрать</button></div>`}
+ ${demo?'':`<div class="crewStats"><div>Приглашено<b>${r.invited||0}</b></div><div>Уже получено${cost(r.earned||0)}</div><div>Ожидает условий${cost(r.held||0)}</div><div>Сверх текущей доли${cost(r.correction||0)}</div><div>Доступно${cost(r.available||0)}</div><button data-a="refreshref">Обновить</button><button class="primary" data-a="commission" ${r.available?'':'disabled'}>Забрать</button></div>`}
  ${!demo&&r.joined?'<p class="joined">Код приглашения уже принят.</p>':!demo&&r.code&&r.eligible?`<form data-form="invite" class="enterCode"><label>Вас пригласили?<input placeholder="Код друга" name="code" value="${esc(inviteCode()||localStorage.pendingInvite||'')}" required minlength="16" maxlength="16" autocomplete="off"></label><button>Принять приглашение</button></form>`:''}
  <div class="crewGrid"><article><h2>Как это работает</h2>
  <ol><li><b>Отправьте ссылку</b>Друг входит в новый профиль и подтверждает код до первой операции. У каждого игрока один пригласивший.</li>
  <li><b>Сервер сверяет результат</b>Нужно 10 завершённых раундов и 24 часа после привязки. На момент расчёта осталось меньше одной монеты, нет предметов и открытого рейса.</li>
- <li><b>Получите разницу</b>Считаем половину всех взносов за вычетом списаний и остатка. Бесплатный старт, подарки и оборот в базу не входят. Округляем вниз и вычитаем уже начисленное. До 10 начислений за 24 часа на пригласившего.</li></ol></article>
- <article class="crewCalc"><h2>Расчёт награды</h2><p>Пример для пустого баланса и инвентаря. Введите суммы за всё время в целых монетах.</p>
+ <li><b>Получите разницу</b>Считаем половину всех взносов за вычетом списаний и остатка. Бесплатный старт, подарки и оборот в базу не входят. Округляем вниз и вычитаем уже начисленное. До 10 начислений за 24 часа на пригласившего.</li></ol>
+ <aside class="crewInfo"><b>Если друг снова выиграл</b><p>Доля уменьшается. Уже выданные монеты остаются у вас. Разница сверх текущей доли учитывается только в следующих начислениях за этого игрока.</p><p>Вывод сохраняет результат. При расчёте вычитаются и выведенные монеты, и всё, что осталось на счёте.</p></aside></article>
+ <article class="crewCalc"><h2>Перерасчёт награды</h2>
+ <section class="crewCases" aria-label="Шаги примера">${crewExamples.map(([label],i)=>'<button data-a="crewcase-'+i+'" aria-pressed="false">'+label+'</button>').join('')}</section>
+ <p id="crewNote" aria-live="polite">Выберите шаг примера или укажите суммы за всё время для одного игрока.</p>
  <label>Все взносы<input type="number" id="crewLoss" min="0" step="1" value="50000" inputmode="numeric"></label>
  <label>Выведено или списано<input type="number" id="crewOut" min="0" step="1" value="0" inputmode="numeric"></label>
+ <label>Баланс, предметы и рейс<input type="number" id="crewAssets" min="0" step="1" value="0" inputmode="numeric"></label>
  <label>Уже начислено вам<input type="number" id="crewPaid" min="0" step="1" value="0" inputmode="numeric"></label>
- <div>Чистый проигрыш<output id="crewAmount">${num(50000)}</output></div>
- <div>К начислению<strong id="crewAward">${cost(partnerShare(units(50000)))}</strong></div>
+ <section class="crewTotals">
+ <span>Чистый проигрыш</span><output id="crewAmount">${num(50000)}</output>
+ <span>Текущая доля 50%</span><output id="crewShare">${num(25000)}</output>
+ <span>Выплачено сверх доли</span><output id="crewCorrection">0</output>
+ <span>Ожидает условий</span><output id="crewHeld">0</output>
+ </section>
+ <div>К начислению<strong id="crewAward" aria-live="polite">${cost(25000)}</strong></div>
+ <small>Расчёт в целых монетах. В примере уже прошло 24 часа и сыграно 10 раундов. При наличии остатка выплата отложена.</small>
  <small>Виртуальные монеты без вывода. Пример не меняет баланс.</small>
  <a href="${route}account">${icon('user',17)}Мой профиль</a></article></div></section>`
 }
@@ -291,7 +332,7 @@ const scenarioFields=[
  ['runs','Прогонов',1000,100,10000],['seed','Зерно симуляции',4217,1,2147483647]
 ]
 const baseline={...Object.fromEntries(scenarioFields.map(([key,,value])=>[key,value])),mixed:1,full:0,refill:0}
-const indicators={net:'Результат после затрат',partnerCost:'Реферальные выплаты',gross:'Игровой доход',volume:'Оборот',paid:'Выплаты в игре',incoming:'Взносы игроков',outgoing:'Выводы за месяц',liability:'Остатки у игроков',exposure:'Выводы с полным закрытием',bonus:'Все бонусы и защита',rebates:'Из них защита новичков',claims:'Получений за месяц',extras:'Выпало доплат',costs:'Расходы',sessions:'Сыграно раундов',more:'Игроков с довнесением',cashed:'Игроков с выводом',up:'Всех профилей в плюсе',even:'Всех профилей в нуле',down:'Всех профилей в минусе',short:'Не доиграли план'}
+const indicators={net:'Результат после затрат',partnerCost:'Реферальные выплаты',partnerAdjustment:'Из них сверх доли на конец месяца',gross:'Игровой доход',volume:'Оборот',paid:'Выплаты в игре',incoming:'Взносы игроков',outgoing:'Выводы за месяц',liability:'Остатки у игроков',exposure:'Выводы с полным закрытием',bonus:'Все бонусы и защита',rebates:'Из них защита новичков',claims:'Получений за месяц',extras:'Выпало доплат',costs:'Расходы',sessions:'Сыграно раундов',more:'Игроков с довнесением',cashed:'Игроков с выводом',up:'Всех профилей в плюсе',even:'Всех профилей в нуле',down:'Всех профилей в минусе',short:'Не доиграли план'}
 // Only simulation behaviour differs by profile. Live draws never use player history.
 const profiles=[
  {name:'Только бонус',weight:10,pace:0,layout:0},
@@ -330,7 +371,7 @@ async function monteCarlo(s,c=baseline,progress){
   const seats=new Array(users)
   let cumulative=0,unique=0,ahead=0,opening=0
   for(let month=0;month<months;month++){
-   let partnerCost=0,active=0,entered=0,played=0,winners=0,incoming=0,rebates=0,bonus=0,outgoing=0,liability=0,paid=0,sessions=0,more=0,cashed=0,up=0,even=0,short=0,claims=0,extras=0
+   let partnerCost=0,partnerAdjustment=0,active=0,entered=0,played=0,winners=0,incoming=0,rebates=0,bonus=0,outgoing=0,liability=0,paid=0,sessions=0,more=0,cashed=0,up=0,even=0,short=0,claims=0,extras=0
    for(let i=0;i<users;i++){
     let p=seats[i]
     if(month&&!p)continue
@@ -402,6 +443,7 @@ async function monteCarlo(s,c=baseline,progress){
     p.delta+=delta;p.games+=count;p.wallet=wallet
     if(p.games&&p.delta>0)ahead++
     if(!month){
+     if(p.partnerPaid)partnerAdjustment+=units(Math.max(0,p.partnerPaid-partnerShare(-p.delta)))
      group.players++;group.positive+=Number(delta>0);group.profit+=delta;group.games+=count
     }
    }
@@ -419,7 +461,7 @@ async function monteCarlo(s,c=baseline,progress){
    if(net<=0)nonPositive++
    budgets.push(coins(gross-costs-partnerCost-rebates-units(c.gift)*users)/(users*30))
    const record={sessions,more,cashed,up,even,down:users-up-even,short,claims,extras}
-   for(const [k,v] of Object.entries({net,partnerCost,gross,volume,paid,incoming,outgoing,liability,rebates,exposure:outgoing+liability,bonus,costs}))record[k]=coins(v)
+   for(const [k,v] of Object.entries({net,partnerCost,partnerAdjustment,gross,volume,paid,incoming,outgoing,liability,rebates,exposure:outgoing+liability,bonus,costs}))record[k]=coins(v)
    for(const k in samples)samples[k].push(record[k])
   }
   if(progress&&(run+1)%Math.max(1,Math.floor(runs/100))===0)await progress(run+1,runs)
@@ -1323,7 +1365,7 @@ function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budg
  return `${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
  <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В нижнем 1% прогонов за первый месяц результат не превышал ${fmt(m.net.p01)} мон.</p>
- <p>Реферальные выплаты уже вычтены. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. Половина накопленного проигрыша округляется вниз до целой монеты. В демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
+ <p>Реферальные выплаты уже вычтены. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. Из них в среднем ${fmt(m.partnerAdjustment.avg)} мон. выплачено сверх текущей доли после перерасчёта. Эта разница остаётся расходом и повторно не вычитается. В демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
  <h3>Бюджет на 30 дней</h3>
  <p class="${m.net.avg<=0?'low':''}">За первый месяц стартовая защита обходится в среднем в ${fmt(m.rebates.avg)} мон. при доле новичков ${c.newcomers}%. ${m.net.avg<=0?'В этом сценарии расходы в среднем превышают доход.':''}</p>
  <p>При максимуме ${num(budget.maxDaily)} мон. на человека в день общая сумма выдач ограничена ${num(budget.expense)} мон. за месяц для этой группы. Средняя точка безубыточности при ежедневной выдаче всем составляет ${fmt(budget.mean)} мон. на игрока в день.</p>
@@ -1606,6 +1648,7 @@ document.addEventListener('click',e=>{
     else select()
     break
   }
+  case 'crewcase':updateCrewExample(n,cost,num);break
   case 'refreshref':send('state',{},'Расчёт обновлён');break
   case 'commission':send('commission',{},'Монеты зачислены');break
   case 'editplayer':modal('Изменить профиль',playerEditor(S,{esc,image}));break
@@ -1674,10 +1717,8 @@ document.addEventListener('input',e=>{
  if(x.closest('[data-form=simulation]')){lastModel=null;$('#monthReport').textContent='Запустите расчёт для новых значений';return}
  if(x.closest('[data-form=settings]'))forecast()
  if(x.id.startsWith('sim'))compute(S)
- if(['crewLoss','crewOut','crewPaid'].includes(x.id)){
-  const estimate=crewEstimate(...['#crewLoss','#crewOut','#crewPaid'].map(k=>$(k).valueAsNumber))
-  $('#crewAmount').textContent=estimate?num(estimate.loss):'—'
-  $('#crewAward').innerHTML=estimate?cost(estimate.payment):'—'
+ if(['crewLoss','crewOut','crewAssets','crewPaid'].includes(x.id)){
+  updateCrewExample(null,cost,num)
   return
  }
  if(x.name==='signal'){radarState.stake=+x.value;updatePay(S,cost)}

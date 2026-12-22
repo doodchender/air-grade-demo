@@ -1,4 +1,4 @@
-import {partnerShare} from './community.mjs'
+import {partnerPosition} from './community.mjs'
 import {units} from './math.mjs'
 
 function dropScene(){
@@ -37,10 +37,31 @@ export function inviteCode(){
  const raw=new URLSearchParams(location.search||'').get('ref')?.toUpperCase()
  return /^[A-F0-9]{16}$/.test(raw)?raw:''
 }
-export function crewEstimate(incoming,outgoing,previous){
- if(![incoming,outgoing,previous].every(n=>Number.isSafeInteger(n)&&n>=0&&Number.isSafeInteger(units(n))))return null
- const loss=Math.max(0,incoming-outgoing)
- return {loss,payment:partnerShare(units(loss),previous)}
+const crewExamples=[
+ ['1 · Потеря',5000,0,0,0,'Игрок внёс 5 000 и потерял всё. Награду ещё не забрали.'],
+ ['2 · Взнос',8000,0,3000,2500,'Награду забрали. Игрок внёс ещё 3 000. Взнос и баланс выросли одинаково.'],
+ ['3 · Выигрыш',8000,0,6000,2500,'Игрок увеличил 3 000 до 6 000. Выигрыш сократил общую потерю до 2 000.'],
+ ['4 · Вывод',8000,6000,0,2500,'Игрок вывел все 6 000. Они перешли из остатка в выводы. Потеря осталась прежней.'],
+ ['5 · Новая потеря',12000,6000,0,2500,'Игрок внёс ещё 4 000 и потерял их. За всё время потеря составила 6 000. Из доли 3 000 уже выплачено 2 500.']
+]
+export function crewEstimate(incoming,outgoing,assets,previous){
+ if(![incoming,outgoing,assets,previous].every(n=>Number.isSafeInteger(n)&&n>=0&&Number.isSafeInteger(units(n))))return null
+ const net=units(incoming)-units(outgoing)-units(assets)
+ if(!Number.isSafeInteger(net))return null
+ return partnerPosition(net,previous,assets===0)
+}
+export function updateCrewExample(index,cost,num){
+ const ids=['crewLoss','crewOut','crewAssets','crewPaid']
+ const fields=ids.map(id=>document.querySelector('#'+id))
+ const preset=crewExamples[index]
+ if(preset)fields.forEach((f,i)=>f.value=preset[i+1])
+ document.querySelectorAll('.crewCases button').forEach((el,i)=>el.setAttribute('aria-pressed',String(i===index)))
+ const result=crewEstimate(...fields.map(f=>f.valueAsNumber))
+ const set=(id,v)=>{document.querySelector('#'+id).textContent=v}
+ set('crewNote',preset?.[5]||'Укажите суммы за всё время для одного игрока.')
+ for(const [id,k] of [['crewAmount','loss'],['crewShare','share'],['crewCorrection','correction'],['crewHeld','held']])
+  set(id,result?num(result[k]):'—')
+ document.querySelector('#crewAward').innerHTML=result?cost(result.payment):'—'
 }
 export function referralView(s,{cost,esc,icon,num}){
  const r=s.referral||{},demo=s.portable
@@ -55,18 +76,28 @@ export function referralView(s,{cost,esc,icon,num}){
  <p><b>50%</b> от чистого проигрыша приглашённого игрока. При потере 50 000 монет награда составит 25 000.</p>
  ${code?`<div class="share"><input aria-label="Ссылка на приглашение" readonly value="${esc(link)}" id="crewUrl"><button class="primary" data-a="copyinvite">Копировать</button></div>`:`<a class="signCrew" href="/account${inviteCode()?'?ref='+inviteCode():''}">Войти и получить ссылку ↗</a>`}
  <small>${demo?'Демо-ссылка открывает пример. Привязка и начисления работают на сервере.':code?'Ваш код · '+code:'Сначала войдите через Steam, Telegram или Google.'}</small></div></div>
- ${demo?'':`<div class="crewStats"><div>Приглашено<b>${r.invited||0}</b></div><div>Начислено${cost(r.earned||0)}</div><div>Доступно${cost(r.available||0)}</div><button data-a="refreshref">Обновить</button><button class="primary" data-a="commission" ${r.available?'':'disabled'}>Забрать</button></div>`}
+ ${demo?'':`<div class="crewStats"><div>Приглашено<b>${r.invited||0}</b></div><div>Уже получено${cost(r.earned||0)}</div><div>Ожидает условий${cost(r.held||0)}</div><div>Сверх текущей доли${cost(r.correction||0)}</div><div>Доступно${cost(r.available||0)}</div><button data-a="refreshref">Обновить</button><button class="primary" data-a="commission" ${r.available?'':'disabled'}>Забрать</button></div>`}
  ${!demo&&r.joined?'<p class="joined">Код приглашения уже принят.</p>':!demo&&r.code&&r.eligible?`<form data-form="invite" class="enterCode"><label>Вас пригласили?<input placeholder="Код друга" name="code" value="${esc(inviteCode()||localStorage.pendingInvite||'')}" required minlength="16" maxlength="16" autocomplete="off"></label><button>Принять приглашение</button></form>`:''}
  <div class="crewGrid"><article><h2>Как это работает</h2>
  <ol><li><b>Отправьте ссылку</b>Друг входит в новый профиль и подтверждает код до первой операции. У каждого игрока один пригласивший.</li>
  <li><b>Сервер сверяет результат</b>Нужно 10 завершённых раундов и 24 часа после привязки. На момент расчёта осталось меньше одной монеты, нет предметов и открытого рейса.</li>
- <li><b>Получите разницу</b>Считаем половину всех взносов за вычетом списаний и остатка. Бесплатный старт, подарки и оборот в базу не входят. Округляем вниз и вычитаем уже начисленное. До 10 начислений за 24 часа на пригласившего.</li></ol></article>
- <article class="crewCalc"><h2>Расчёт награды</h2><p>Пример для пустого баланса и инвентаря. Введите суммы за всё время в целых монетах.</p>
+ <li><b>Получите разницу</b>Считаем половину всех взносов за вычетом списаний и остатка. Бесплатный старт, подарки и оборот в базу не входят. Округляем вниз и вычитаем уже начисленное. До 10 начислений за 24 часа на пригласившего.</li></ol>
+ <aside class="crewInfo"><b>Если друг снова выиграл</b><p>Доля уменьшается. Уже выданные монеты остаются у вас. Разница сверх текущей доли учитывается только в следующих начислениях за этого игрока.</p><p>Вывод сохраняет результат. При расчёте вычитаются и выведенные монеты, и всё, что осталось на счёте.</p></aside></article>
+ <article class="crewCalc"><h2>Перерасчёт награды</h2>
+ <section class="crewCases" aria-label="Шаги примера">${crewExamples.map(([label],i)=>'<button data-a="crewcase-'+i+'" aria-pressed="false">'+label+'</button>').join('')}</section>
+ <p id="crewNote" aria-live="polite">Выберите шаг примера или укажите суммы за всё время для одного игрока.</p>
  <label>Все взносы<input type="number" id="crewLoss" min="0" step="1" value="50000" inputmode="numeric"></label>
  <label>Выведено или списано<input type="number" id="crewOut" min="0" step="1" value="0" inputmode="numeric"></label>
+ <label>Баланс, предметы и рейс<input type="number" id="crewAssets" min="0" step="1" value="0" inputmode="numeric"></label>
  <label>Уже начислено вам<input type="number" id="crewPaid" min="0" step="1" value="0" inputmode="numeric"></label>
- <div>Чистый проигрыш<output id="crewAmount">${num(50000)}</output></div>
- <div>К начислению<strong id="crewAward">${cost(partnerShare(units(50000)))}</strong></div>
+ <section class="crewTotals">
+ <span>Чистый проигрыш</span><output id="crewAmount">${num(50000)}</output>
+ <span>Текущая доля 50%</span><output id="crewShare">${num(25000)}</output>
+ <span>Выплачено сверх доли</span><output id="crewCorrection">0</output>
+ <span>Ожидает условий</span><output id="crewHeld">0</output>
+ </section>
+ <div>К начислению<strong id="crewAward" aria-live="polite">${cost(25000)}</strong></div>
+ <small>Расчёт в целых монетах. В примере уже прошло 24 часа и сыграно 10 раундов. При наличии остатка выплата отложена.</small>
  <small>Виртуальные монеты без вывода. Пример не меняет баланс.</small>
  <a href="${route}account">${icon('user',17)}Мой профиль</a></article></div></section>`
 }
