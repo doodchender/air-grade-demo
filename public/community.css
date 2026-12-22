@@ -34,7 +34,13 @@
 .crewCalc p,.crewCalc small{line-height:1.55}
 .crewCalc label,.crewCalc>div,.enterCode,.enterCode label,.crewStats{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .crewCalc output{font-size:20px}
-#crewLoss{padding:0;width:100%;margin:0;accent-color:#7be2c8;height:26px}
+.crewCalc label{font-size:13px;gap:7px}
+.crewCalc input[type=number]{width:45%;min-width:120px;padding:10px;font:650 16px Mont,Arial;text-align:right}
+.crewCalc output,#crewAward .cost{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.crewCalc #crewAward{min-width:0}
+form[data-form=balance]{flex-wrap:wrap}
+form[data-form=balance] select,form[data-form=balance] input{flex:1 1 158px}
+@media(max-width:520px){.crewCalc input[type=number]{width:100%}}
 .crewCalc>div{border-top:1px solid var(--line);padding-top:18px}
 .crewCalc strong{font:900 30px Bender,Mont;color:#ffbf83}
 .crewCalc a{margin-top:auto;justify-content:start;color:#93e5d6}
@@ -107,7 +113,7 @@
  .share{margin:0}
  .schemes button{font-size:10px}
 }
-#crewAward .cost{font:800 22px/1.35 Mont,Arial,sans-serif;letter-spacing:0;gap:8px;white-space:nowrap}
+#crewAward .cost{font:800 22px/1.35 Mont,Arial,sans-serif;letter-spacing:0;gap:8px;white-space:normal}
 #crewAward .coin{width:24px;height:24px}
 @media(min-width:641px){.dropScene{height:84%;top:9%}}
 @media(max-width:640px){.dropScene{top:12px}.crewHero .brief h1{line-height:1.04}}

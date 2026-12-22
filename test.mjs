@@ -122,7 +122,13 @@ try{
  const unchanged=afterEdit.inventory.filter(x=>x.item===1)
  for(const x of unchanged)assert.equal(x.price,catalog[1][1])
  await api('buy',{item:1,rev:3,last:afterEdit.events[0].id},400)
- const top={owner:1,delta:200,last:afterEdit.events[0].id}
+ const fund={owner:1,delta:50000,source:'topup',last:afterEdit.events[0].id}
+ await api('admin/balance',{...fund,delta:-1},400)
+ const funded=await api('admin/balance',fund)
+ assert.equal(funded.state.events[0].kind,'topup')
+ assert.equal(funded.state.player.balance,afterEdit.player.balance+50000)
+ await api('admin/balance',fund,409)
+ const top={owner:1,delta:200,last:funded.state.events[0].id}
  const credited=await api('admin/balance',top)
  await api('admin/balance',top,409)
  const grant={owner:1,item:4,last:credited.state.events[0].id}

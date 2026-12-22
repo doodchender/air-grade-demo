@@ -2,8 +2,9 @@ import {units,coins} from './math.mjs'
 export const joinDelay=86400000
 export const initialCoins=2500
 // All sums are integer 1/300 coin units until the final whole-coin award.
-export function partnerShare(netUnits){
- return Math.max(0,Math.floor(Math.min(units(initialCoins),netUnits)/600))
+export function partnerShare(netUnits,alreadyPaid=0){
+ if(!Number.isSafeInteger(netUnits)||!Number.isSafeInteger(alreadyPaid)||alreadyPaid<0)throw Error('Проверьте сумму')
+ return Math.max(0,Math.floor(netUnits/units(2))-alreadyPaid)
 }
 export function publicRound({kind,ts,details:d},name){
  if(!['win','loss','crash','delivery','radar'].includes(kind))return null

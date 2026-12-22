@@ -1,7 +1,6 @@
-import {localRounds,mixRounds,partnerShare} from './community.mjs'
-import {referralView,inviteCode} from './referrals.mjs'
+import {localRounds,mixRounds} from './community.mjs'
+import {referralView,inviteCode,crewEstimate} from './referrals.mjs'
 import {isOrbit} from './economy.mjs'
-import {units} from './math.mjs'
 import {playerView,playerEditor,providerMark,providers} from './profile.mjs'
 import {scenarioFields,baseline,monteCarlo,indicators,activityAt,settledStats} from './operations.mjs'
 import {radarState,tune,radarView,updatePay,radarHelp,scan,calculator,compute} from './radar.mjs'
@@ -232,7 +231,7 @@ function scenarioForm(){
  <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Бонус доступен все 30 дней, включая дни без игры. Для проверки максимальных расходов выберите «Всегда максимум» и 100% получений. При нехватке баланса участник довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня он выводит всё сверх заданного остатка.</p>
  <p>В первом раунде новичка защита покрывает до 100 монет потери, в двух следующих — половину потери до 50 монет за раунд. Возвраты включены в расходы на бонусы.</p>
  <p>Предметы сразу продаются по номиналу. Цена цели расчётная. При одинаковом плане все выходят на выбранном участке и используют случайные схемы Пеленга.</p>
- <p>В смешанной модели 10% только получают бонус без взносов. Ещё 30% играют половину раундов с выходом не позже 4-го участка и схемой «Охват». 45% играют по плану со схемой «Баланс», 15% играют вдвое чаще со схемой «В точку». Профиль сохраняется на весь срок. Исход определяется правилами конкретного раунда.</p><p> Реферальная выплата считается расходом один раз после минимум 10 игр и смены дня при остатке меньше монеты. Доля приглашённых задаётся отдельно. Когда нет взноса, учитываем до 2 500 монет стартового подарка как базу приглашения. Когда есть взнос, базой служит он. Начисление списывается сразу и не переигрывается. Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
+ <p>В смешанной модели 10% только получают бонус без взносов. Ещё 30% играют половину раундов с выходом не позже 4-го участка и схемой «Охват». 45% играют по плану со схемой «Баланс», 15% играют вдвое чаще со схемой «В точку». Профиль сохраняется на весь срок. Исход определяется правилами конкретного раунда.</p><p> После минимум 10 игр и смены дня при остатке меньше монеты модель списывает 50% чистого проигрыша за вычетом прошлых начислений. Учитываются все взносы и довнесения за вычетом выводов и остатка. Подарки не входят в базу. Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
  <p>Доля вернувшихся задаёт вероятность продолжить в следующем месяце. Ушедший выводит остаток с комиссией за счёт площадки. Баланс и использованная защита у остальных сохраняются. Лимит довнесений и постоянные расходы учитываются каждый месяц. Стоимость привлечения замены внесите в прочие расходы.</p>
  <button class="primary" type="submit">Рассчитать прогноз</button>
  <div id="monthReport" aria-live="polite">${lastModel?.rev===S.rules.rev?lastModel.html:''}</div></form>`
@@ -260,7 +259,7 @@ function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budg
  return `${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
  <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В нижнем 1% прогонов за первый месяц результат не превышал ${fmt(m.net.p01)} мон.</p>
- <p>Реферальные выплаты уже вычтены. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. В стресс-сценарии, если все ${c.users} профилей разово получат право на максимальную выплату пригласившим, потребуется ${num(c.users*1250)} мон. В реальной демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
+ <p>Реферальные выплаты уже вычтены. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. Половина накопленного проигрыша округляется вниз до целой монеты. В демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
  <h3>Бюджет на 30 дней</h3>
  <p class="${m.net.avg<=0?'low':''}">За первый месяц стартовая защита обходится в среднем в ${fmt(m.rebates.avg)} мон. при доле новичков ${c.newcomers}%. ${m.net.avg<=0?'В этом сценарии расходы в среднем превышают доход.':''}</p>
  <p>При максимуме ${num(budget.maxDaily)} мон. на человека в день общая сумма выдач ограничена ${num(budget.expense)} мон. за месяц для этой группы. Средняя точка безубыточности при ежедневной выдаче всем составляет ${fmt(budget.mean)} мон. на игрока в день.</p>
@@ -422,7 +421,7 @@ function grid(k){
  }).join('')||`<div class="nothing">${inv&&!S.inventory.length?'Инвентарь пуст':'Ничего не найдено'} ${inv&&!S.inventory.length?btn('shop','В магазин'):btn('reset-'+k,'Сбросить фильтры')}</div>`
  root.scrollTop=oldTop
 }
-const labels={referral:'Реферальное начисление',radar:'Пеленг',takeoff:'Аирдроп · Взлёт',crash:'Аирдроп · Груз потерян',delivery:'Аирдроп · Доставлено',buy:'Покупка',sell:'Продажа',win:'Успех',loss:'Неудача',daily:'Бонус',prize:'Розыгрыш',balance:'Баланс',code:'Промокод',grant:'Выдача',edit:'Каталог',settings:'Настройки'}
+const labels={topup:'Тестовый взнос',referral:'Реферальное начисление',radar:'Пеленг',takeoff:'Аирдроп · Взлёт',crash:'Аирдроп · Груз потерян',delivery:'Аирдроп · Доставлено',buy:'Покупка',sell:'Продажа',win:'Успех',loss:'Неудача',daily:'Бонус',prize:'Розыгрыш',balance:'Баланс',code:'Промокод',grant:'Выдача',edit:'Каталог',settings:'Настройки'}
 function events(list,all=false){
  return `<div class="log">${list.map(e=>{
  const d=e.details,x=item(d.item)
@@ -457,7 +456,7 @@ function admin(){
  settingsForm,
  ()=>'<input type="search" id="admin-search" placeholder="Поиск по названию или игре">'+S.items.map(x=>`<form data-form="item" class="edit box" data-id="${x.id}">${image(x.id,true)}<label>${x.game}<input name="name" value="${esc(x.name)}" required maxlength="90"></label><label>Цена<input name="price" type="number" min="1" max="1000000" required value="${x.price}"></label><label>Редкость<select name="rarity"><option value="">Авто · ${x.grade}</option>${S.tiers.map(t=>'<option '+(x.rarity===t?'selected':'')+'>'+t+'</option>').join('')}</select></label><label>В продаже<input type="checkbox" name="enabled" ${x.enabled?'checked':''}></label><button>Сохранить</button></form>`).join(''),
  ()=>a.players.map(u=>`<div class="box"><h3>#${u.id} ${esc(u.name)} ${cost(u.balance)} · Предметов ${u.count}</h3>
- <form class="row" data-form="balance" data-id="${u.id}"><input type="number" name="delta" required placeholder="Сумма со знаком"><button>Изменить баланс</button></form>
+ <form class="row" data-form="balance" data-id="${u.id}"><select name="source" aria-label="Тип операции"><option value="balance">Корректировка / подарок</option><option value="topup">Тестовый взнос (+)</option></select><input type="number" name="delta" required placeholder="Сумма со знаком"><button>Изменить баланс</button></form>
  <form class="row" data-form="grant" data-id="${u.id}"><select name="item">${options}</select><button>Выдать скин</button></form></div>`).join(''),
  ()=>`<form class="box" data-form="promo"><label>Код<input required name="code" placeholder="AIR2026" pattern="[a-zA-Z0-9_\\-]{3,24}"></label><label>Сумма<input required name="amount" type="number" min="1"></label><label>Всего активаций<input required name="maxUses" type="number" min="1" max="100000" value="100"></label><button class="primary">Создать или обновить</button></form>${a.codes.map((p,i)=>`<div class="box row">${esc(p.code)} ${cost(p.amount)} · Активаций ${p.count} / ${p.maxUses}${btn('toggle-'+i,p.enabled?'Отключить':'Включить')}</div>`).join('')}`,
  ()=>events(a.events,true),calculator,scenarioForm,overview,activityForm]
@@ -628,7 +627,12 @@ document.addEventListener('input',e=>{
  if(x.closest('[data-form=simulation]')){lastModel=null;$('#monthReport').textContent='Запустите расчёт для новых значений';return}
  if(x.closest('[data-form=settings]'))forecast()
  if(x.id.startsWith('sim'))compute(S)
- if(x.id==='crewLoss'){$('#crewAmount').textContent=num(+x.value);$('#crewAward').innerHTML=cost(partnerShare(units(+x.value)));return}
+ if(['crewLoss','crewOut','crewPaid'].includes(x.id)){
+  const estimate=crewEstimate(...['#crewLoss','#crewOut','#crewPaid'].map(k=>$(k).valueAsNumber))
+  $('#crewAmount').textContent=estimate?num(estimate.loss):'—'
+  $('#crewAward').innerHTML=estimate?cost(estimate.payment):'—'
+  return
+ }
  if(x.name==='signal'){radarState.stake=+x.value;updatePay(S,cost)}
  if(x.id==='admin-search'){
   document.querySelectorAll('.edit').forEach(el=>{el.hidden=!(el.querySelector('[name=name]').value+' '+el.querySelector('label').textContent).toLowerCase().includes(x.value.toLowerCase())})
@@ -671,7 +675,7 @@ document.addEventListener('submit',e=>{
  }
  case 'item':send('admin/item',{item:id,price:+b.price,enabled:!!b.enabled,name:b.name,rarity:b.rarity});return
  case 'grant':send('admin/grant',{item:+b.item,owner:id,last:S.admin.players.find(x=>x.id===id).last});return
- case 'balance':send('admin/balance',{owner:id,delta:+b.delta,last:S.admin.players.find(x=>x.id===id).last});return
+ case 'balance':send('admin/balance',{owner:id,source:b.source,delta:+b.delta,last:S.admin.players.find(x=>x.id===id).last});return
  case 'promo':send('admin/code',{amount:+b.amount,maxUses:+b.maxUses,enabled:true,code:b.code.toUpperCase()});return
  default:send(type,b)
  }

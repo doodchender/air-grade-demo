@@ -1,4 +1,4 @@
-import {partnerShare,initialCoins} from './community.mjs'
+import {partnerShare} from './community.mjs'
 import {units} from './math.mjs'
 
 function dropScene(){
@@ -37,6 +37,11 @@ export function inviteCode(){
  const raw=new URLSearchParams(location.search||'').get('ref')?.toUpperCase()
  return /^[A-F0-9]{16}$/.test(raw)?raw:''
 }
+export function crewEstimate(incoming,outgoing,previous){
+ if(![incoming,outgoing,previous].every(n=>Number.isSafeInteger(n)&&n>=0&&Number.isSafeInteger(units(n))))return null
+ const loss=Math.max(0,incoming-outgoing)
+ return {loss,payment:partnerShare(units(loss),previous)}
+}
 export function referralView(s,{cost,esc,icon,num}){
  const r=s.referral||{},demo=s.portable
  const code=demo?'NORTHFOX':r.code
@@ -47,7 +52,7 @@ export function referralView(s,{cost,esc,icon,num}){
  <div class="crewHero">
  <div class="horizon"></div>${dropScene()}
  <div class="brief"><small>AIR GRADE &nbsp; / &nbsp; ЭКИПАЖ</small><h1>Пригласи друзей</h1>
- <p><b>50%</b> от чистого проигрыша приглашённого игрока при полном расходовании баланса. Один раз, до ${num(initialCoins/2)} монет.</p>
+ <p><b>50%</b> от чистого проигрыша приглашённого игрока. При потере 50 000 монет награда составит 25 000.</p>
  ${code?`<div class="share"><input aria-label="Ссылка на приглашение" readonly value="${esc(link)}" id="crewUrl"><button class="primary" data-a="copyinvite">Копировать</button></div>`:`<a class="signCrew" href="/account${inviteCode()?'?ref='+inviteCode():''}">Войти и получить ссылку ↗</a>`}
  <small>${demo?'Демо-ссылка открывает пример. Привязка и начисления работают на сервере.':code?'Ваш код · '+code:'Сначала войдите через Steam, Telegram или Google.'}</small></div></div>
  ${demo?'':`<div class="crewStats"><div>Приглашено<b>${r.invited||0}</b></div><div>Начислено${cost(r.earned||0)}</div><div>Доступно${cost(r.available||0)}</div><button data-a="refreshref">Обновить</button><button class="primary" data-a="commission" ${r.available?'':'disabled'}>Забрать</button></div>`}
@@ -55,11 +60,13 @@ export function referralView(s,{cost,esc,icon,num}){
  <div class="crewGrid"><article><h2>Как это работает</h2>
  <ol><li><b>Отправьте ссылку</b>Друг входит в новый профиль и подтверждает код до первой операции. У каждого игрока один пригласивший.</li>
  <li><b>Сервер сверяет результат</b>Нужно 10 завершённых раундов и 24 часа после привязки. На момент расчёта осталось меньше одной монеты, нет предметов и открытого рейса.</li>
- <li><b>Получите начисление</b>Из ставок вычитаются выигрыши, кешбэк, защита, стартовые предметы, подарки и бонусы. Учитываются до 2 500 монет чистой потери. Половина округляется вниз. До 10 начислений за 24 часа на одного пригласившего. Остальные проверяются при следующем расчёте.</li></ol></article>
- <article class="crewCalc"><h2>Пример расчёта</h2><p>Все условия выполнены. Чистый проигрыш уже учитывает возвраты и подарки.</p>
- <label for="crewLoss">Чистый проигрыш <output id="crewAmount">1 200</output></label>
- <input id="crewLoss" type="range" min="0" max="3500" value="1200" step="1">
- <div>Разовое начисление<strong id="crewAward">${cost(partnerShare(units(1200)))}</strong></div>
+ <li><b>Получите разницу</b>Считаем половину всех взносов за вычетом списаний и остатка. Бесплатный старт, подарки и оборот в базу не входят. Округляем вниз и вычитаем уже начисленное. До 10 начислений за 24 часа на пригласившего.</li></ol></article>
+ <article class="crewCalc"><h2>Расчёт награды</h2><p>Пример для пустого баланса и инвентаря. Введите суммы за всё время в целых монетах.</p>
+ <label>Все взносы<input type="number" id="crewLoss" min="0" step="1" value="50000" inputmode="numeric"></label>
+ <label>Выведено или списано<input type="number" id="crewOut" min="0" step="1" value="0" inputmode="numeric"></label>
+ <label>Уже начислено вам<input type="number" id="crewPaid" min="0" step="1" value="0" inputmode="numeric"></label>
+ <div>Чистый проигрыш<output id="crewAmount">${num(50000)}</output></div>
+ <div>К начислению<strong id="crewAward">${cost(partnerShare(units(50000)))}</strong></div>
  <small>Виртуальные монеты без вывода. Пример не меняет баланс.</small>
  <a href="${route}account">${icon('user',17)}Мой профиль</a></article></div></section>`
 }

@@ -105,7 +105,7 @@ const integer=(n,min=0,max=1000000)=>Number.isSafeInteger(n)&&n>=min&&n<=max
 function credit(id,delta,kind,details) {
   const row=one('SELECT balance FROM players WHERE id=?',id)
   const balance=row&&addCoins(row.balance,delta)
-  check(row&&balance>=0&&Number.isSafeInteger(Math.round(balance*300))&&(kind!=='balance'||balance<=100000000),'Проверьте баланс')
+  check(row&&balance>=0&&Number.isSafeInteger(Math.round(balance*300))&&(!['balance','topup'].includes(kind)||balance<=100000000),'Проверьте баланс')
   run('UPDATE players SET balance=? WHERE id=?',balance,id)
   log(id,kind,delta,details)
 }
@@ -264,7 +264,8 @@ function action(path,b,id,now,admin) {
       break
     case '/api/admin/balance':
       check(integer(b.owner,1)&&integer(b.delta,-1000000)&&b.delta!==0)
-      credit(b.owner,b.delta,'balance')
+      check(b.source===undefined||b.source==='balance'||b.source==='topup'&&b.delta>0,'Взнос должен быть положительным')
+      credit(b.owner,b.delta,b.source==='topup'?'topup':'balance')
       break
     case '/api/admin/grant':
       check(integer(b.owner,1)&&one('SELECT id FROM players WHERE id=?',b.owner)&&integer(b.item,0,catalog.length-1))

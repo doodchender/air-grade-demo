@@ -1,4 +1,4 @@
-import {initialCoins,partnerShare} from './community.mjs'
+import {partnerShare} from './community.mjs'
 import {welcomeUnits,quote,refund,cargo,units,coins,sum} from './math.mjs'
 import {presets,distribution,economics} from './economy.mjs'
 export function checkPayouts({rate,cashback,rates,weights},check,mode){
@@ -120,7 +120,6 @@ export async function monteCarlo(s,c=baseline,progress){
    flightPay:units(cargo(stake,exit,s.rates)),players:0,positive:0,profit:0,games:0}
  })
  const samples=Object.fromEntries(Object.keys(indicators).map(k=>[k,[]]))
- const startingAllowance=units(c.deposit?0:Math.min(c.gift,initialCoins))
  const bet=units(stake),basePay=units(daily),extraPay=units(extraDaily),keep=units(c.keep),top=units(c.topup)
  let losses=0,nonPositive=0
  const budgets=[]
@@ -153,7 +152,7 @@ export async function monteCarlo(s,c=baseline,progress){
      const protectedStart=month>0||c.newcomers===100||(c.newcomers>0&&scenarioRandom(id^0x4824c703)()*100<c.newcomers)
      initial=group.plan?units(c.deposit):0
      incoming+=initial;bonus+=units(c.gift);entered++
-     seats[i]=p={ref:scenarioRandom(id^0x293d53a1)()*100<c.invited,start:month*30,group,protectedStart,wallet:initial+units(c.gift),games:0,delta:0}
+     seats[i]=p={partnerPaid:0,ref:scenarioRandom(id^0x293d53a1)()*100<c.invited,start:month*30,group,protectedStart,wallet:initial+units(c.gift),games:0,delta:0}
     }
     active++
     const {group}=p
@@ -180,8 +179,9 @@ export async function monteCarlo(s,c=baseline,progress){
       rebates+=rebate;bonus+=rebate
       if(p.ref&&wallet<300&&slot>=10&&month*30+day>p.start){
        // Simulated instant settlement. Exclude amounts already withdrawn.
-       const amount=units(partnerShare(Math.min(-p.delta+initial+added*top+carried-taken-wallet+startingAllowance,units(c.deposit)+startingAllowance)))
-       if(amount){partnerCost+=amount;p.ref=false}
+       const netLoss=-p.delta+initial+added*top+carried-taken-wallet
+       const amount=partnerShare(netLoss,p.partnerPaid)
+       partnerCost+=units(amount);p.partnerPaid+=amount
       }
      }
      const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0

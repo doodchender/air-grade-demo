@@ -1,3 +1,4 @@
+import {crewEstimate} from './public/referrals.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import assert from 'node:assert/strict'
 import {community} from './community.mjs'
@@ -11,7 +12,7 @@ const all=(q,...a)=>db.prepare(q).all(...a)
 db.exec(`CREATE TABLE players(id INTEGER PRIMARY KEY,name TEXT,balance REAL);
  CREATE TABLE items(id INTEGER PRIMARY KEY,price INTEGER);
  CREATE TABLE inventory(owner INTEGER,issue_price INTEGER);
- CREATE TABLE events(id INTEGER PRIMARY KEY,owner INTEGER,kind TEXT,ts INTEGER,details TEXT);
+ CREATE TABLE events(id INTEGER PRIMARY KEY,owner INTEGER,kind TEXT,ts INTEGER,details TEXT,amount REAL);
  CREATE TABLE flights(owner INTEGER);
  INSERT INTO players VALUES(1,'Host',100),(2,'Crew',2500),(3,'Guest',2500),(4,'Other',2500);
  INSERT INTO items VALUES(1,100);
@@ -42,6 +43,10 @@ c.observe(2,'code',50,{})
 c.observe(2,'balance',100,{})
 c.observe(2,'referral',100,{})
 c.observe(2,'takeoff',-1000,{})
+assert.equal(one('SELECT net FROM referrals').net,units(-150))
+const funding=(id,amount,kind='topup')=>run("INSERT INTO events(owner,kind,amount) VALUES(?,?,?)",id,kind,amount)
+funding(2,2350)
+c.observe(2,'crash',0,{stake:2500,payout:0,rebate:0})
 assert.equal(one('SELECT net FROM referrals').net,units(2350))
 assert.throws(()=>c.claim(1,later))
 run('UPDATE players SET balance=0 WHERE id=2')
@@ -56,10 +61,48 @@ c.claim(1,later)
 assert.throws(()=>c.claim(1,later))
 assert.equal(c.summary(1,later).earned,1175)
 assert.equal(one('SELECT balance FROM players WHERE id=1').balance,1275)
-assert.equal(partnerShare(units(99999)),1250)
+assert.equal(partnerShare(units(99999)),49999)
+assert.deepEqual(crewEstimate(50000,0,0),{loss:50000,payment:25000})
+assert.deepEqual(crewEstimate(50000,8000,2000),{loss:42000,payment:19000})
+assert.deepEqual(crewEstimate(50000,75000,0),{loss:0,payment:0})
+assert.equal(crewEstimate(1,-1,0),null)
+run("INSERT INTO players VALUES(5,'Pilot',2500)")
+c.join(5,code,now)
+const lose=(n,stake)=>{for(let i=0;i<n;i++)c.observe(5,'crash',0,{stake,payout:0})}
+lose(10,250)
+run("UPDATE players SET balance=0 WHERE id=5")
+assert.equal(c.summary(1,later).available,0) // free start
+funding(5,50000)
+lose(5,10000)
+assert.equal(c.summary(1,later).available,25000)
+c.claim(1,later)
+assert.throws(()=>c.claim(1,later))
+funding(5,10000)
+funding(5,-4000,'balance')
+lose(1,6000)
+assert.equal(c.summary(1,later).available,3000)
+c.claim(1,later)
+assert.equal(one('SELECT reward FROM referrals WHERE guest=5').reward,28000)
+assert.equal(one('SELECT count(*) n FROM referral_payments WHERE guest=5').n,2)
+const reopened=community({db,run,one,all,check,isAccount,credit})
+assert.equal(reopened.summary(1,later).available,0)
+assert.equal(one('SELECT count(*) n FROM referral_payments WHERE guest=5').n,2)
+funding(5,2500)
+c.observe(5,'win',0,{stake:2500,price:50000,item:1})
+lose(5,10000)
+assert.equal(c.summary(1,later).available,1250) // only 2500 of additional net loss
+c.claim(1,later)
+funding(5,10000,'balance')
+c.observe(5,'balance',10000)
+lose(1,10000)
+assert.equal(c.summary(1,later).available,0)
+funding(5,50000)
+lose(5,10000)
+run("UPDATE players SET balance=0.1 WHERE id=5")
+assert.equal(c.summary(1,later).available,24999) // exact residual counted before rounding
 assert.equal(partnerShare(units(-50)),0)
 assert.equal(partnerShare(units(101.9)),50)
-run('INSERT INTO events VALUES(1,4,?,?,?)','radar',now,JSON.stringify(radar))
+run('INSERT INTO events(owner,kind,ts,details) VALUES(4,?,?,?)','radar',now,JSON.stringify(radar))
 assert.throws(()=>c.join(4,code,now))
 const opts={feed:true,online:true}
 const live=c.stream(1,now,opts)
@@ -84,6 +127,7 @@ for(let n=0;n<12;n++)for(const stake of [10,101,9999,10000])for(let rate=76;rate
 }
 for(let i=10;i<21;i++){
  run('INSERT INTO players VALUES(?,?,0)',i,'player '+i)
+ funding(i,100)
  run('INSERT INTO referrals(guest,host,joined,net,played) VALUES(?,?,?,?,?)',i,4,now,units(100),i===20?9:10)
 }
 assert.equal(c.summary(4,later).available,500)
