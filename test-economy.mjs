@@ -186,6 +186,8 @@ assert.match(get('main').innerHTML,/Монте-Карло/)
 const submit={}
 ctx.testForm={isConnected:true,querySelector:()=>submit,querySelectorAll:()=>[submit]}
 await runInNewContext('simulateMonth(testForm,{...baseline,runs:100,users:5})',ctx)
+assert.match(get('#monthReport').innerHTML,/Если игрок выиграл и ушёл/)
+assert.match(get('#monthReport').innerHTML,/Бюджет 25%/)
 assert.match(get('#monthReport').innerHTML,/Выводы за месяц/)
 assert.match(get('#monthReport').innerHTML,/Бюджет на 30 дней/)
 assert.match(get('#monthReport').innerHTML,/Прогноз на 6 мес/)

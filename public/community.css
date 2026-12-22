@@ -138,3 +138,9 @@ form[data-form=balance] select,form[data-form=balance] input{flex:1 1 158px}
 .crewTotals output{text-align:right;font-size:15px;color:#eff8ff;font-variant-numeric:tabular-nums}
 .crewTotals #crewCorrection{color:#ffbb83}
 @media(max-width:520px){.crewTotals{padding:10px;font-size:12px}.crewTotals output{font-size:14px}.crewCases button{font-size:11px}}
+.exitStudy{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;padding:16px 0 24px;border-bottom:1px solid #3a5666}
+.exitStudy h2{color:#9ff0da}
+.exitStudy details{padding:14px;background:#10202d;border-radius:8px;min-width:0}
+.exitStudy summary{line-height:1.55;cursor:pointer;color:#ffc292}
+.exitStudy details p{margin-block:12px}
+.exitStudy .report th:first-child{text-align:left}

@@ -1,3 +1,4 @@
+import {recoveryStress} from './recovery.mjs'
 import {localRounds,mixRounds} from './community.mjs'
 import {referralView,inviteCode,updateCrewExample} from './referrals.mjs'
 import {isOrbit} from './economy.mjs'
@@ -225,7 +226,7 @@ function scenarioForm(){
  }
  return `<form class="box tuning" data-form="simulation"><h2>Монте-Карло · экономика по месяцам</h2>
  <p>Все суммы в виртуальных монетах. Взносы и выводы условные. В демо нет платежей. За каждые 24 часа доступно ${num(S.rules.daily)} мон. и ещё ${num(S.rules.extraDaily)} с шансом ${S.rules.extraChance}%. Суммы меняются в настройках. Новые игроки получают защиту первых трёх раундов один раз.</p>
- <div class="row"><button type="button" data-a="basecase">10 игровых дней</button><button type="button" data-a="maxcase">Максимум бонусов</button><button type="button" data-a="guestcase">Старт гостя</button><button type="button" data-a="orbitcase">Орбита · 2 000 прогонов</button></div>
+ <div class="row"><button type="button" data-a="basecase">10 игровых дней</button><button type="button" data-a="maxcase">Максимум бонусов</button><button type="button" data-a="guestcase">Старт гостя</button><button type="button" data-a="orbitcase">Орбита · 2 000 прогонов</button><button type="button" data-a="exitcase">Уход · 100 игроков</button></div>
  <div class="fields"><label>Состав игроков${pickMode('mixed','Разные профили','Одинаковый план')}</label><label>Доплата при получении${pickMode('full','Всегда максимум','По шансу из настроек')}</label><label>После ухода участника${pickMode('refill','Приходит новичок','Без замены')}</label></div>
  ${fields}</div>
  <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Бонус доступен все 30 дней, включая дни без игры. Для проверки максимальных расходов выберите «Всегда максимум» и 100% получений. При нехватке баланса участник довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня он выводит всё сверх заданного остатка.</p>
@@ -253,10 +254,32 @@ function outlook(rows,c,fmt){
  <p>За весь срок в плюсе в среднем ${fmt(final.ahead)} из ${fmt(final.unique)} игравших. Учитываем и ушедших. В столбцы «Играли» и «В плюсе за месяц» входят только те, кто сыграл хотя бы один раунд за месяц. Первоначальный взнос и довнесения вычтены. Дробные числа — средние по прогонам.</p>
  <p>При тех же результатах игр и комиссиях ${spend>=0?'ориентир для прочих расходов в первый месяц — до '+num(spend)+' мон. по 5-му процентилю.':'в нижних 5% случаев нет запаса даже при нулевых прочих расходах.'} В модели заложено ${num(c.cost)} мон. ежемесячно.</p>`
 }
-function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budget,cohorts},c){
+function exitReport(rows,b,c,fmt){
+ const initial=rows[0],final=initial.fees-initial.excess
+ const stress=recoveryStress({rate:94,cap:80,cashback:2})
+ const options=[
+  ['Без наград',0,b.before,b.loss],
+  ['Сразу',initial.fees,initial.net,initial.loss],
+  ['Только при закрытии',final,b.closedNet,b.closedLoss],
+  ['Бюджет 50%',b.pool,b.after,b.loss],
+  ['Бюджет 25%',b.quarter,b.afterQuarter,b.loss]
+ ]
+ return `<section class="exitStudy"><h2>Если игрок выиграл и ушёл</h2>
+ <p>Отдельный расчёт за ${c.months} мес. В конце срока все оставшиеся игроки выводят баланс. Учитываем комиссию за этот вывод и все причитающиеся награды, даже если срок ожидания ещё не истёк.</p>
+ ${reportTable(['Когда платим','Награды','Итог площадки','Риск убытка'],options.map(([label,fees,net,risk])=>[label,fmt(fees),fmt(net),fmt(risk)+'%']))}
+ <p>«Сразу» означает выплату при первом выполнении условий. «Только при закрытии» исключает досрочную выплату. Бюджет ограничивает общую сумму наград долей положительного результата всей группы после расходов. При нехватке бюджета награды уменьшаются пропорционально. Это варианты для сравнения, действующие правила остаются прежними.</p>
+ <h3>Ожидание после последней операции</h3>
+ ${reportTable(['Срок','Переплата','Вероятность переплаты','Профилей с переплатой','Итог площадки'],rows.map(r=>[r.days?r.days+' дн.':'Сразу',fmt(r.excess),fmt(r.any)+'%',fmt(r.affected),fmt(r.net)]))}
+ <p>Переплата — часть уже выданных наград сверх окончательной доли. Считаем её один раз. Любая операция, в том числе получение бонуса, прерывает ожидание. Если бонус забирают ежедневно, в модели может не быть длинных перерывов с возвратом.</p>
+ <details><summary>Отдельный пример · 100 игроков уже проиграли по 5 000</summary>
+ <p>Фиксированный учебный сценарий. Возвращаются 80 человек. Каждый вносит 3 000 и с шансом 28,2% получает предмет за 10 000. После вывода все уходят. Для каждого победителя ранее выплаченные 2 500 становятся переплатой.</p>
+ ${reportTable(['Ожидание','Вернулись после выплаты','Средняя переплата'],stress.map(r=>[r.days?r.days+' дн.':'Сразу',r.tooLate,fmt(r.excess)]))}
+ <p>Сроки возврата заданы для примера. Они не измерялись на пользователях сайта.</p></details></section>`
+}
+function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budget,cohorts,recovery,closing},c){
  const fmt=v=>num(+v.toFixed(2))
  const cap=Math.max(0,Math.ceil(budget.p01)-1)
- return `${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
+ return `${exitReport(recovery,closing,c,fmt)}${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
  <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В нижнем 1% прогонов за первый месяц результат не превышал ${fmt(m.net.p01)} мон.</p>
  <p>Реферальные выплаты уже вычтены. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. Из них в среднем ${fmt(m.partnerAdjustment.avg)} мон. выплачено сверх текущей доли после перерасчёта. Эта разница остаётся расходом и повторно не вычитается. В демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
@@ -268,7 +291,7 @@ function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budg
  <p>Итог игрока учитывает все выводы, остаток и личные взносы. В результат площадки дополнительно входят её расходы.</p>
  ${reportTable(['За месяц','Среднее','5%','Медиана','95%'],Object.entries(indicators).map(([k,l])=>[l,...['avg','p05','median','p95'].map(p=>fmt(m[k][p]))]))}
  <p>Столбцы 5% и 95% показывают границы центральных 90% результатов. Границы считаются для каждой строки отдельно. Игрок в плюсе, если выводы и остаток превышают его взносы.</p>
- <p>В первом месяце результат = взносы − выводы − остатки − расходы. В остальных месяцах добавляется входящий остаток. Вывод при полном закрытии включает все остатки. В расчёте нет комиссии за гипотетическое закрытие. Это сценарий поведения, фактические показатели могут отличаться.</p>`
+ <p>В первом месяце результат = взносы − выводы − остатки − расходы. В остальных месяцах добавляется входящий остаток. Вывод при полном закрытии включает все остатки. В помесячном отчёте нет комиссии за гипотетическое закрытие. Она включена в отдельное сравнение при уходе. Это сценарий поведения, фактические показатели могут отличаться.</p>`
 }
 async function simulateMonth(form,b){
  const report=$('#monthReport'),submit=form.querySelector('[type=submit]')
@@ -615,8 +638,8 @@ document.addEventListener('click',e=>{
   case 'daily':send('daily',{},'Бонус начислен');break
   case 'join':send('join',{period:n,ends:S.draws[n].ends},'Вы участвуете');break
   case 'tab':tab=n;render();break
-  case 'basecase':case 'maxcase':case 'orbitcase':case 'guestcase':
-   scenario=a==='orbitcase'?{...baseline,orbitPct:100,months:1,runs:2000}:a==='maxcase'?{...baseline,full:1}:a==='guestcase'?{...baseline,gift:2500+S.starterValue,deposit:0,limit:0}:{...baseline}
+  case 'basecase':case 'exitcase':case 'maxcase':case 'orbitcase':case 'guestcase':
+   scenario=a==='exitcase'?{...baseline,mixed:0,runs:2000}:a==='orbitcase'?{...baseline,orbitPct:100,months:1,runs:2000}:a==='maxcase'?{...baseline,full:1}:a==='guestcase'?{...baseline,gift:2500+S.starterValue,deposit:0,limit:0}:{...baseline}
    lastModel=null;render();break
   case 'toggle':{const p=S.admin.codes[n];send('admin/code',{...p,enabled:!p.enabled});break}
   case 'logout':send('logout');break

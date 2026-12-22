@@ -1,3 +1,4 @@
+import {recoveryComparison} from './recovery.mjs'
 import {partnerShare} from './community.mjs'
 import {welcomeUnits,quote,refund,cargo,units,coins,sum} from './math.mjs'
 import {presets,distribution,economics} from './economy.mjs'
@@ -123,9 +124,11 @@ export async function monteCarlo(s,c=baseline,progress){
  const bet=units(stake),basePay=units(daily),extraPay=units(extraDaily),keep=units(c.keep),top=units(c.topup)
  let losses=0,nonPositive=0
  const budgets=[]
+ const audit=recoveryComparison()
  const history=Array.from({length:months},()=>({active:0,played:0,winners:0,unique:0,ahead:0,net:[],total:[],rebates:0,cash:0,balance:0,volume:0,entered:0}))
  const projectSeed=(index,month)=>(c.seed+Math.imul(index,0x9E3779B1)+Math.imul(month,0x243f6a89))|0
  for(let run=0;run<runs;run++){
+  audit.start()
   const seats=new Array(users)
   let cumulative=0,unique=0,ahead=0,opening=0
   for(let month=0;month<months;month++){
@@ -136,6 +139,7 @@ export async function monteCarlo(s,c=baseline,progress){
     const id=projectSeed(run*users+i,month)
     // Departure happens before the next month. Cash out the balance once, including the fee.
     if(month&&scenarioRandom(id^0x5ca7a9bf)()*100>=c.retention){
+     audit.leave(p,month*30)
      outgoing+=p.wallet
      seats[i]=p=null
      if(!c.refill)continue
@@ -160,6 +164,7 @@ export async function monteCarlo(s,c=baseline,progress){
     let wallet=p.wallet,added=0,taken=0,count=0,daysLeft=days
     for(let day=0;day<30;day++){
      const claim=rewards()*100<c.claim,lucky=rewards()*100<extraChance
+     const beforeCount=count,beforeAdded=added
      if(claim){
       const extra=extraPay&&extraChance&&(full||lucky)?extraPay:0
       wallet+=basePay+extra;bonus+=basePay+extra;claims++
@@ -186,6 +191,12 @@ export async function monteCarlo(s,c=baseline,progress){
      }
      const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0
      wallet-=cash;taken+=cash
+     if(p.ref&&(claim||count!==beforeCount||added!==beforeAdded||cash)){
+      const date=month*30+day
+      audit.activity(p,date)
+      if(wallet<300&&p.games+count>=10&&date>p.start)
+       audit.empty(p,date,-p.delta+initial+added*top+carried-taken-wallet)
+     }
     }
     sessions+=count;outgoing+=taken;liability+=wallet
     if(count<plan*days)short++
@@ -210,6 +221,11 @@ export async function monteCarlo(s,c=baseline,progress){
    opening=liability
    const net=gross-bonus-costs-partnerCost
    cumulative+=net
+   audit.month(net+partnerCost)
+   if(month===months-1){
+    for(const seat of seats)if(seat)audit.leave(seat,months*30)
+    audit.finish(Math.round(liability*c.fee/100))
+   }
    const row=history[month]
    row.active+=active;row.entered+=entered;row.played+=played;row.winners+=winners;row.unique+=unique;row.ahead+=ahead
    row.rebates+=coins(rebates);row.balance+=coins(liability);row.cash+=coins(outgoing);row.volume+=coins(volume)
@@ -239,5 +255,5 @@ export async function monteCarlo(s,c=baseline,progress){
  const cohorts=groups.map(g=>({name:g.name,players:g.players/runs,positive:g.positive/runs,delta:g.players?coins(g.profit)/g.players:0}))
  budgets.sort((a,b)=>a-b)
  const budget={mean:sum(budgets)/runs,p01:budgets[Math.ceil(runs*.01)-1],maxDaily,expense:users*30*maxDaily}
- return {timeline,summary,margin,lossPercent:100*losses/runs,positivePercent:100*(runs-nonPositive)/runs,budget,cohorts}
+ return {recovery:audit.report(),closing:audit.budget(),timeline,summary,margin,lossPercent:100*losses/runs,positivePercent:100*(runs-nonPositive)/runs,budget,cohorts}
 }
