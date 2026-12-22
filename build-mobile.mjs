@@ -5,7 +5,7 @@ import {rarities} from './rarity.mjs'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 const read=f=>readFileSync(f,'utf8').replaceAll('\r','')
 const items=catalog.map(([name,price,tone,game,file],id)=>({name,price,tone,game,file,id,enabled:1,...rarities[id]}))
-const files=['public/math','public/economy','public/operations','public/profile','public/sky','public/metal','public/check','public/radar','portable']
+const files=['public/math','public/community','public/referrals','public/economy','public/operations','public/profile','public/sky','public/metal','public/check','public/radar','portable']
 const flatten=src=>src.replace(/^import .*$/gm,'').replace(/^export /gm,'')
 const modules=files.map(f=>flatten(read(f+'.mjs'))).join('\n')
 const app=flatten(read('public/app.mjs'))
@@ -18,7 +18,7 @@ const app=flatten(read('public/app.mjs'))
  .replace('Пополнить баланс также можно через админ-панель.','Прогресс сохраняется в этом браузере.')
  .replace(/ <form data-form="code".*?<\/form>/,'')
  .replace(/function rewards\(\)[^]*?(?=async function send)/,`function rewards(){
-  $('main').innerHTML='<section class="page"><h1>Награды</h1>'+bonuses()+'<div class="box"><h2>Демопрофиль</h2><p>Все три режима работают на этом устройстве. После сброса снова будет 100 000 монет и 12 предметов. Текущий прогресс в демо будет удалён.</p>'+btn('resetdemo','Сбросить демопрофиль')+'</div></section>'
+  $('main').innerHTML='<section class="page"><h1>Награды</h1>'+inviteLink()+bonuses()+'<div class="box"><h2>Демопрофиль</h2><p>Все три режима работают на этом устройстве. После сброса снова будет 100 000 монет и 12 предметов. Текущий прогресс в демо будет удалён.</p>'+btn('resetdemo','Сбросить демопрофиль')+'</div></section>'
  }
  `)
  .replace("  case 'rules':",`  case 'resetdemo':modal('Начать заново?',btn('confirmreset','Сбросить баланс и историю','primary')+btn('close','Отмена'));break
@@ -40,7 +40,7 @@ init()
 const routeSteps`)
 const header=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0e1721"><title>AIR GRADE · NorthFox</title>`
 const body='</head><body><header></header><main></main><dialog></dialog><div class="toast" role="status"></div>'
-const css=['style','hangar','grade','mobile','flightdeck']
+const css=['style','hangar','grade','mobile','flightdeck','community']
 const script=`'use strict';
 ${modules}
 const storage=(()=>{try{localStorage.setItem('portable-probe','1');localStorage.removeItem('portable-probe');return localStorage}catch{const data={};return {getItem:k=>data[k],setItem:(k,v)=>data[k]=v,removeItem:k=>delete data[k]}}})()

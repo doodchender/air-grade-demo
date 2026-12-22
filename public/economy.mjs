@@ -1,13 +1,20 @@
 import {quote,refund,cargo,sum,units,coins} from './math.mjs'
 // A receiver contributes to its own sector and both neighbours. Index 0 is north.
 export const presets=[[0,4,8],[0,2,7],[11,0,1],[0,0,0]]
-export const validArray=a=>Array.isArray(a)&&a.length===3&&a.every(i=>Number.isInteger(i)&&i>=0&&i<12)
+const sectorIndex=i=>Number.isInteger(i)&&i>=0&&i<12
+export const isOrbit=a=>Array.isArray(a)&&a.length===2&&a[0]==='orbit'&&sectorIndex(a[1])
+export const validArray=a=>isOrbit(a)||Array.isArray(a)&&a.length===3&&a.every(sectorIndex)
 export function covers(center,sector){
  const d=Math.abs(center-sector)
  return d<=1||d===11
 }
 export const signalPay=(stake,radar,hits)=>stake*radar*hits/75
 export function echo(centers,sector,stake,radar,version=2){
+ if(isOrbit(centers)){
+  const offset=(sector-centers[1]+12)%12
+  const hits=offset===0?3:offset>=5&&offset<=7?0:1
+  return {hits,payout:hits===3?stake*(12*radar-800)/100:hits===1?stake:0}
+ }
  const hits=centers.filter(c=>covers(c,sector)).length
  const pay=signalPay(stake,radar,hits)
  return {hits,payout:version===1?Math.floor(pay):pay}

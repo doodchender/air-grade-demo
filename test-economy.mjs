@@ -173,10 +173,16 @@ runInNewContext(script,ctx)
 await new Promise(r=>setTimeout(r,150))
 assert.match(get('main').innerHTML,/class="scope"/)
 assert.match(get('header').innerHTML,/NorthFox/)
+assert.match(get('#airStream').innerHTML,/synthetic">Демо/)
+assert.match(get('#airStream').innerHTML,/actual">Вы/)
+ctx.location.hash='#/referrals'
+runInNewContext('render()',ctx)
+assert.match(get('main').innerHTML,/crewLoss/)
+assert.match(get('main').innerHTML,/NORTHFOX#\/referrals/)
 ctx.location.hash='#/admin'
 runInNewContext('render()',ctx)
 assert.match(get('main').innerHTML,/Монте-Карло/)
-assert.match(get('#airStream').innerHTML,/Симуляция/)
+
 const submit={}
 ctx.testForm={isConnected:true,querySelector:()=>submit,querySelectorAll:()=>[submit]}
 await runInNewContext('simulateMonth(testForm,{...baseline,runs:100,users:5})',ctx)

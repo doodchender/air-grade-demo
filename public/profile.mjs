@@ -18,6 +18,7 @@ export function playerEditor(s,{esc,image}){
  return `<form data-form="profile" class="playerForm">
  <label>Имя игрока<input name="name" required minlength="2" maxlength="20" value="${esc(s.player.name)}" autocomplete="nickname"></label>
  <fieldset><legend>Аватар</legend><div class="avatars">${ids.map(i=>`<label title="${esc(s.items[i].name)}"><input type="radio" name="avatar" value="${i}" ${avatar===i?'checked':''}>${image(i)}</label>`).join('')}</div></fieldset>
+ ${s.portable?'':'<label class="showName"><input type="checkbox" name="showName" '+(s.referral?.showName?'checked':'')+'> Показывать мой ник в общей ленте за последние сутки</label>'}
  <button class="primary">Сохранить</button></form>`
 }
 function landscape(){
@@ -75,5 +76,6 @@ export function playerView(s,ui,view,game){
   return `<button class="provider" data-a="connect-${k}" ${ready?'':'disabled'}>${providerMark(k)}${label}<span>${linked?'Подключён':ready?(auth.signedIn?'Привязать':'Войти')+' ↗':s.portable?'Только на сервере':'Не настроен'}</span></button>`
  }).join('')}
  ${s.portable?'':auth.signedIn?btn('playerout','Выйти из аккаунта','leaveAccount'):'<details><summary>Вход NorthFox</summary><form data-form="player-login"><label>Пароль<input type="password" name="password" autocomplete="current-password" required></label><button>Войти</button></form></details>'}
+ <a class="inviteLink" href="${route}referrals">${icon('crew',20)}Пригласить друзей <b>50%</b></a>
  <a class="passAdmin" href="${route}admin">${icon('shield',17)}${s.portable?'Демо-админка':'Админ-панель'}</a></section></div></section>`
 }

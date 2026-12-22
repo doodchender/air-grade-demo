@@ -1,3 +1,5 @@
+import {community} from './community.mjs'
+import {initialCoins} from './public/community.mjs'
 import {publicOrigin,createLogins} from './auth.mjs'
 import {upgradeBonus,checkPayouts,dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
 import {validArray,echo} from './public/economy.mjs'
@@ -94,7 +96,10 @@ if(!one('SELECT id FROM players WHERE id=1')){
 db.exec('COMMIT')
 const reserve=id=>one('UPDATE players SET rounds=rounds+1 WHERE id=? AND rounds<3 RETURNING rounds',id)?.rounds??0
 const latest=id=>one('SELECT coalesce(max(id),0) last FROM events WHERE owner=?',id).last
-const log=(owner,kind,amount,details={})=>run('INSERT INTO events(owner,ts,kind,amount,details) VALUES (?,?,?,?,?)',owner,Date.now(),kind,amount,JSON.stringify(details))
+const log=(owner,kind,amount,details={})=>{
+ social.observe(owner,kind,amount,details)
+ return run('INSERT INTO events(owner,ts,kind,amount,details) VALUES (?,?,?,?,?)',owner,Date.now(),kind,amount,JSON.stringify(details))
+}
 const check=(ok,message='Проверьте введённые данные',status=400)=>{if(!ok) throw Object.assign(Error(message),{status})}
 const integer=(n,min=0,max=1000000)=>Number.isSafeInteger(n)&&n>=min&&n<=max
 function credit(id,delta,kind,details) {
@@ -106,6 +111,7 @@ function credit(id,delta,kind,details) {
 }
 const fair=fairness({db,run,one,check})
 const flightService=flights({db,fair,rules,one,run,check,credit,integer,reserve})
+const social=community({db,run,one,all,check,isAccount,credit})
 function settle(now) {
   for(const {period,ends} of all('SELECT DISTINCT period,ends FROM draws WHERE ends<=?',now)){
     const entries=all('SELECT owner FROM draws WHERE period=? AND ends=?',period,ends)
@@ -133,6 +139,8 @@ function snapshot(id,admin,now,knownRev) {
   const config=rules()
   const state={starterValue:starter.reduce((v,i)=>v+one('SELECT price FROM items WHERE id=?',i).price,0),fair:fair.preview(id),tiers,player:one('SELECT id,name,balance,claimed,rounds,avatar,pin FROM players WHERE id=?',id),flight:flightService.active(id),rules:config,items:knownRev===config.rev?undefined:all('SELECT * FROM items ORDER BY id').map(x=>({...x,grade:x.rarity||rarities[x.id].grade,source:x.rarity?'Администратор':rarities[x.id].source,game:catalog[x.id][3],file:catalog[x.id][4]})),inventory:inventory(id),events:history('WHERE owner=?',id),draws:draws(id,now),
     now}
+  state.referral=social.summary(id,now)
+  state.live=social.stream(id,now,config.activity)
   state.auth={available:logins.available,linked:all('SELECT provider FROM identities WHERE owner=?',id).map(x=>x.provider),signedIn:isAccount(id)}
   if(admin)state.admin={players:all('SELECT id,name,balance,(SELECT coalesce(max(id),0) FROM events WHERE owner=players.id) last,(SELECT COUNT(*) FROM inventory WHERE owner=players.id) count FROM players ORDER BY id DESC'),events:history(''),codes:all('SELECT code,amount,enabled,max_uses AS maxUses,(SELECT COUNT(*) FROM used WHERE used.code=codes.code) count FROM codes')}
   return state
@@ -152,7 +160,10 @@ function action(path,b,id,now,admin) {
     case '/api/takeoff':case '/api/advance':case '/api/land':
       return flightService.handle(id,path.slice(5),b)
     case '/api/state':break
+    case '/api/invite':social.join(id,b.code,now);break
+    case '/api/commission':social.claim(id,now);break
     case '/api/profile':
+      if(typeof b.showName==='boolean')run(b.showName?'INSERT OR IGNORE INTO visible_names(owner) VALUES (?)':'DELETE FROM visible_names WHERE owner=?',id)
       check(integer(b.avatar,0,catalog.length-1)&&typeof b.name==='string'&&/^[\p{L}\p{N}_ -]{2,20}$/u.test(b.name.trim()),'Проверьте аватар и имя из 2–20 символов')
       run('UPDATE players SET name=?,avatar=? WHERE id=?',b.name.trim(),b.avatar,id)
       break
@@ -319,7 +330,7 @@ export async function handleRequest(req,res){
       return res.end()
     }
     if(!path.startsWith('/api/')){
-      const file=['/','/radar','/upgrade','/airdrop','/admin','/rewards','/history','/account'].includes(path)?'/index.html':path
+      const file=['/','/radar','/upgrade','/airdrop','/admin','/rewards','/history','/account','/referrals'].includes(path)?'/index.html':path
       check(/^\/(assets\/)?[a-z0-9-]+\.(mjs|css|html|png|webp|woff2)$/.test(file)&&existsSync('public'+file),'Нет файла',404)
       if(file.startsWith('/assets/'))res.setHeader('Cache-Control','private, max-age=86400')
       res.setHeader('Content-Type',mime[file.split('.').pop()])
@@ -336,6 +347,12 @@ export async function handleRequest(req,res){
     const now=Date.now()
     for(const [key,session] of sessions)if(session.expiry<=now)sessions.delete(key)
     let admin=!!cookies.airplayer&&sessions.get(cookies.airadmin)?.player===cookies.airplayer
+    if(path==='/api/stream'){
+      const id=one('SELECT id FROM players WHERE token=?',cookies.airplayer||'')?.id
+      check(id&&id===b.activePlayer,'Обновите профиль',409)
+      const config=rules()
+      return res.end(JSON.stringify({live:social.stream(id,now,config.activity),activity:config.activity}))
+    }
     if(path==='/api/auth-start'){
       const id=one('SELECT id FROM players WHERE token=?',cookies.airplayer||'')?.id
       check(id&&id===b.player&&b.intent===(isAccount(id)?'link':'login'),'Профиль изменился. Обновите страницу.',409)
@@ -397,12 +414,12 @@ export async function handleRequest(req,res){
       guestStarts.push(now)
       const key=token()
       set('airguest',key,31536000)
-      id=run("INSERT INTO players(token,name,balance,claimed) VALUES (?,'Гость',2500,0)",key).lastInsertRowid
+      id=run("INSERT INTO players(token,name,balance,claimed) VALUES (?,'Гость',?,0)",key,initialCoins).lastInsertRowid
       run("UPDATE players SET name=? WHERE id=?",'Игрок '+id,id)
       for(const item of starter)add(id,item)
       set('airplayer',key,31536000)
     }
-    if((b.activePlayer!==undefined||['/api/profile','/api/pin'].includes(endpoint))&&endpoint!=='/api/state')check(b.activePlayer===id,'Профиль изменился',409)
+    if((b.activePlayer!==undefined||['/api/profile','/api/pin','/api/invite','/api/commission'].includes(endpoint))&&endpoint!=='/api/state')check(b.activePlayer===id,'Профиль изменился',409)
     settle(now)
     const result=action(endpoint,b,id,now,admin)
     const state=snapshot(id,admin,now,b.catalogRev)

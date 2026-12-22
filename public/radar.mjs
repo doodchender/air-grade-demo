@@ -1,5 +1,5 @@
 import {withWelcome,addCoins} from './math.mjs'
-import {covers,signalPay,distribution,presets,economics} from './economy.mjs'
+import {isOrbit,covers,signalPay,distribution,presets,economics} from './economy.mjs'
 const number=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})
 const code=n=>String(n+1).padStart(2,'0')
 const colors=['#73edc0','#ffba64','#92bfff']
@@ -27,9 +27,10 @@ function dial(c,stats){
  ${range(120).map(i=>'<path stroke="#6b8988" d="M'+pos(i/10,193)+'L'+pos(i/10,i%5?190:185)+'"/>').join('')}
  ${stats.outcomes.map(({hits},i)=>{
  const [x,y]=pos(i,139)
- return `<g data-a="sector-${i}" role="button" aria-label="Сектор ${i+1}, антенн ${hits}" tabindex="0">
+ const orbit=isOrbit(c)
+ return `<g data-a="sector-${i}" role="button" aria-label="Сектор ${i+1}, ${orbit?hits===3?'приз':hits?'возврат':'промах':'антенн '+hits}" tabindex="0">
  <path class="slice" d="${wedge(i,37,181)}" fill="${['#0b171a55','#56d7af35','#e6af484b','#ff734d88'][hits]}"/>
- ${c.map((v,j)=>covers(v,i)?'<path d="'+wedge(i,155+j*7,160+j*7)+'" fill="'+colors[j]+'"/>':'').join('')}
+ ${orbit?'':c.map((v,j)=>covers(v,i)?'<path d="'+wedge(i,155+j*7,160+j*7)+'" fill="'+colors[j]+'"/>':'').join('')}
  <text x="${x}" y="${+y+5}" fill="${hits?'white':'#95b1b1'}">${code(i)}</text>
  ${range(hits).map(j=>'<circle cx="'+(+pos(i,104)[0]+(j-(hits-1)/2)*9)+'" cy="'+pos(i,104)[1]+'" r="3" fill="#b9ffe1"/>').join('')}</g>`
  }).join('')}
@@ -41,27 +42,31 @@ function dial(c,stats){
 export const radarState={centers:[0,4,8],active:0,stake:100}
 export function tune(action,n){
  if(action==='antenna')radarState.active=n
+ if(action==='orbit'){radarState.centers=['orbit',isOrbit(radarState.centers)?radarState.centers[1]:radarState.centers[0]];return}
+ if(action==='sector'&&isOrbit(radarState.centers)){radarState.centers[1]=n;return}
  if(action==='sector'){
   radarState.centers[radarState.active]=n
   radarState.active=(radarState.active+1)%3
  }
  if(action==='pattern'){radarState.centers=[...presets[n]];radarState.active=0}
 }
-export const radarHelp='<p>Выберите антенну A, B или C и нажмите на сектор. Каждая антенна ловит сигнал в выбранном секторе и двух соседних. Цветные дуги показывают покрытие.</p><p>Маяк с равной вероятностью появляется в одном из 12 секторов. Совпадение нескольких антенн увеличивает выплату. При промахе действует только доступная стартовая защита. Суммы в таблице уже включают вход.</p>'
+export const radarHelp='<p>Выберите антенну A, B или C и нажмите на сектор. Каждая антенна ловит сигнал в выбранном секторе и двух соседних. Цветные дуги показывают покрытие.</p><p>Маяк с равной вероятностью появляется в одном из 12 секторов. Совпадение нескольких антенн увеличивает выплату. При промахе действует только доступная стартовая защита. Суммы в таблице уже включают вход.</p><p>Орбита работает без антенн. Нажмите на призовой сектор. Три противоположных сектора дают промах, восемь возвращают вход. Все 12 равновероятны.</p>'
 export const names=['Охват','Баланс','Фокус','В точку']
 export function radarView(s,cost,btn,icon,events){
  const {centers:c,active,stake}=radarState
+ const orbit=isOrbit(c)
  const stats=distribution(c,stake,s.rules.radar)
  const recent=s.events.filter(e=>e.kind==='radar').slice(0,5)
  return `<section class="bearing">
  <div class="row flightTitle"><h1>Пеленг</h1>${btn('fair',icon('shield',16)+' Раунд №'+s.fair.nonce)}${btn('radarhelp',icon('help',16)+'Правила')}</div>
  <div class="console"><div class="map"><div class="radarBox">${dial(c,stats)}</div>
- <div class="receivers">${c.map((i,j)=>btn('antenna-'+j,'<b>'+('ABC'[j])+'</b> '+code(i),'','style="--signal:'+colors[j]+'" aria-pressed="'+(j===active)+'"')).join('')}</div>
- <span>Нажмите на сектор, чтобы направить антенну ${'ABC'[active]}</span></div>
+ ${orbit?'<span class="orbitHint">Призовой сектор · '+code(c[1])+'<br>Нажмите на круг, чтобы сменить сектор</span>':`<div class="receivers">${c.map((i,j)=>btn('antenna-'+j,'<b>'+('ABC'[j])+'</b> '+code(i),'','style="--signal:'+colors[j]+'" aria-pressed="'+(j===active)+'"')).join('')}</div>
+ <span>Нажмите на сектор, чтобы направить антенну ${'ABC'[active]}</span>`}</div>
  <div class="receiverPanel">
- <div class="row"><h2>Схема приёма</h2><strong>${number(stats.chance*100)}%</strong></div>
+ <div class="row"><h2>Схема приёма</h2><strong>${orbit?'Приз 8,33%':number(stats.chance*100)+'%'}</strong></div>
  <div class="schemes">${names.map((n,i)=>btn('pattern-'+i,n,'','aria-pressed="'+(c.join()===presets[i].join())+'"')).join('')}</div>
- <div class="oddsRows">${stats.counts.map((v,i)=>`<div class="${!v?'absent':''}"><span>${['Промах','1 антенна','2 антенны','3 антенны'][i]}</span><span>${number(v/12*100)}%</span><b data-pay="${i}"></b></div>`).join('')}</div>
+ ${btn('orbit','Орбита · 8 возвратов из 12','orbitToggle','aria-pressed="'+orbit+'"')}
+ <div class="oddsRows">${stats.counts.map((v,i)=>orbit&&i===2?'':`<div class="${!v?'absent':''}"><span>${(orbit?['Промах','Возврат','','Приз ×'+number((12*s.rules.radar-800)/100)]:['Промах','1 антенна','2 антенны','3 антенны'])[i]}</span><span>${number(v/12*100)}%</span><b data-pay="${i}"></b></div>`).join('')}</div>
  <form data-form="radar"><label>Вход в монетах<input name="signal" type="number" min="10" max="10000" inputmode="numeric" value="${stake}" required></label>
  <div class="row"><small>Средняя выплата ${s.player.rounds<3?'с защитой':''}</small><span id="mean"></span></div>
  <button class="primary" id="seek">${icon('target')} Найти сигнал</button></form>
@@ -74,7 +79,7 @@ export function updatePay(s,cost){
  const stats=distribution(centers,stake,s.rules.radar)
  const slot=s.player.rounds<3?s.player.rounds+1:0
  const pay=i=>{
-  const payout=signalPay(stake,s.rules.radar,i)
+  const payout=stats.outcomes.find(x=>x.hits===i)?.payout??0
   return addCoins(payout,withWelcome({stake,payout},slot).rebate)
  }
  for(const el of document.querySelectorAll('[data-pay]')){

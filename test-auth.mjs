@@ -54,6 +54,7 @@ for(const provider of ['google','telegram']){
 
 const steam='https://steamcommunity.com/openid/login'
 let verified=true,requests=0
+let mockSubject='76561198000000000'
 const original=globalThis.fetch
 globalThis.fetch=async (url,{body,method})=>{
  assert.equal(url,steam)
@@ -90,7 +91,7 @@ async function callback(login=start){
  const dest=new URL(redirect)
  assert.equal(dest.origin+dest.pathname,steam)
  const url=new URL(dest.searchParams.get('openid.return_to'))
- const claimed_id='https://steamcommunity.com/openid/id/76561198000000000'
+ const claimed_id='https://steamcommunity.com/openid/id/'+mockSubject
  const fields={ns:'http://specs.openid.net/auth/2.0',mode:'id_res',op_endpoint:steam,return_to:url.href,claimed_id,identity:claimed_id,
  response_nonce:new Date().toISOString().slice(0,19)+'Zsuffix',assoc_handle:'h',sig:'fixture',signed:'op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle'}
  for(const [k,v] of Object.entries(fields))url.searchParams.set('openid.'+k,v)
@@ -137,6 +138,23 @@ assert.equal(northfox.player.id,1)
 assert.equal(await cb(await callback({player:1,provider:'steam',intent:'link'})),'/account?auth=occupied')
 assert.deepEqual((await api('state')).state.auth.linked,[])
 await api('player-logout')
+const invitee=(await api('state')).state
+const invite={activePlayer:invitee.player.id,code:linked.referral.code}
+await api('invite',invite,403)
+mockSubject='76561198000000001'
+assert.equal(await cb(await callback({...start,player:invite.activePlayer})),'/account?auth=linked')
+const confirmed=await api('invite',invite)
+assert.equal(confirmed.state.referral.joined,true)
+await api('invite',invite,409)
+const proof=await api('radar',{...confirmed.state.fair,client:'orbit-test',last:0,rev:confirmed.state.rules.rev,stake:100,centers:['orbit',3]})
+assert(await (await import('./public/check.mjs')).verify(proof.result))
+assert.equal(proof.state.live.rows[0].name,'Вы')
+assert.equal(proof.state.live.rows[0].mode,'Орбита')
+await api('player-logout')
+const visitor=(await api('state')).state
+const feed=await api('stream',{activePlayer:visitor.player.id})
+assert.equal(feed.live.rows[0].name,'Игрок')
+assert(!JSON.stringify(feed).includes(proof.result.proof.secret))
 console.log('OK: Google / Telegram OIDC, Steam OpenID fixtures, sessions, profile and inventory ownership')
 
 // Load the real server client and follow the sign-in buttons through the API.

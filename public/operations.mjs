@@ -1,3 +1,4 @@
+import {initialCoins,partnerShare} from './community.mjs'
 import {welcomeUnits,quote,refund,cargo,units,coins,sum} from './math.mjs'
 import {presets,distribution,economics} from './economy.mjs'
 export function checkPayouts({rate,cashback,rates,weights},check,mode){
@@ -24,9 +25,9 @@ export function validateSettings(b,check){
  return {bonusVersion:2,extraDaily,extraChance,cashback,chances,multipliers,rates,weights,radar:b.radar}
 }
 export const activityDefaults={online:true,feed:true,min:72,max:128,seconds:6}
-export function validateActivity({online,feed,min,max,seconds},check){
+export function validateActivity({online,feed,min,max,seconds,realOnly},check){
  check(typeof online==='boolean'&&typeof feed==='boolean'&&[min,max,seconds].every(Number.isInteger)&&min>=0&&max>=min&&max<=99999&&seconds>=2&&seconds<=120,'Проверьте диапазон онлайна и интервал от 2 до 120 секунд')
- return {online,feed,min,max,seconds}
+ return {online,feed,min,max,seconds,...(realOnly===true?{realOnly:true}:{})}
 }
 // Reproducible simulation only. This generator never draws a game ticket.
 function scenarioRandom(seed){
@@ -83,12 +84,13 @@ export const scenarioFields=[
  ['limit','Лимит довнесений за месяц',2,0,30],['keep','Оставлять к концу дня',2500,0,1000000],
  ['claim','Получают бонус за день, %',100,0,100],['fee','Расход на вывод, %',5,0,100],['cost','Прочие расходы за месяц',30000,0,100000000],
  ['upgrade','Апгрейд, % раундов',50,0,100],['air','Аирдроп, % раундов',25,0,100],['multiple','Цена цели, × вход',2,2,100],['step','Выход на участке',7,1,7],
+ ['invited','Приглашённых, %',100,0,100],['orbitPct','Орбита в Пеленге, %',0,0,100],
  ['newcomers','Новичков в первый месяц, %',100,0,100],
  ['months','Горизонт, мес.',6,1,12],['retention','Возвращаются в следующий месяц, %',80,0,100],
  ['runs','Прогонов',1000,100,10000],['seed','Зерно симуляции',4217,1,2147483647]
 ]
 export const baseline={...Object.fromEntries(scenarioFields.map(([key,,value])=>[key,value])),mixed:1,full:0,refill:0}
-export const indicators={net:'Результат после затрат',gross:'Игровой доход',volume:'Оборот',paid:'Выплаты в игре',incoming:'Взносы игроков',outgoing:'Выводы за месяц',liability:'Остатки у игроков',exposure:'Выводы с полным закрытием',bonus:'Все бонусы и защита',rebates:'Из них защита новичков',claims:'Получений за месяц',extras:'Выпало доплат',costs:'Расходы',sessions:'Сыграно раундов',more:'Игроков с довнесением',cashed:'Игроков с выводом',up:'Всех профилей в плюсе',even:'Всех профилей в нуле',down:'Всех профилей в минусе',short:'Не доиграли план'}
+export const indicators={net:'Результат после затрат',partnerCost:'Реферальные выплаты',gross:'Игровой доход',volume:'Оборот',paid:'Выплаты в игре',incoming:'Взносы игроков',outgoing:'Выводы за месяц',liability:'Остатки у игроков',exposure:'Выводы с полным закрытием',bonus:'Все бонусы и защита',rebates:'Из них защита новичков',claims:'Получений за месяц',extras:'Выпало доплат',costs:'Расходы',sessions:'Сыграно раундов',more:'Игроков с довнесением',cashed:'Игроков с выводом',up:'Всех профилей в плюсе',even:'Всех профилей в нуле',down:'Всех профилей в минусе',short:'Не доиграли план'}
 // Only simulation behaviour differs by profile. Live draws never use player history.
 const profiles=[
  {name:'Только бонус',weight:10,pace:0,layout:0},
@@ -108,6 +110,7 @@ export async function monteCarlo(s,c=baseline,progress){
  const {daily,extraDaily=0,extraChance=0}=s
  const maxDaily=daily+(extraChance?extraDaily:0)
  const paidLoss=units(refund(stake,s.cashback)),paidWin=units(price)
+ const orbitPay=distribution(['orbit',0],stake,s.radar).outcomes.map(x=>units(x.payout))
  const payouts=presets.flatMap(p=>distribution(p,stake,s.radar).outcomes.map(x=>units(x.payout)))
  const groups=(mixed?profiles:[{name:'Все',weight:100,pace:1,layout:null}]).map((p,index)=>{
   const exit=mixed&&index===1?Math.min(step,4):step
@@ -117,6 +120,7 @@ export async function monteCarlo(s,c=baseline,progress){
    flightPay:units(cargo(stake,exit,s.rates)),players:0,positive:0,profit:0,games:0}
  })
  const samples=Object.fromEntries(Object.keys(indicators).map(k=>[k,[]]))
+ const startingAllowance=units(c.deposit?0:Math.min(c.gift,initialCoins))
  const bet=units(stake),basePay=units(daily),extraPay=units(extraDaily),keep=units(c.keep),top=units(c.topup)
  let losses=0,nonPositive=0
  const budgets=[]
@@ -126,7 +130,7 @@ export async function monteCarlo(s,c=baseline,progress){
   const seats=new Array(users)
   let cumulative=0,unique=0,ahead=0,opening=0
   for(let month=0;month<months;month++){
-   let active=0,entered=0,played=0,winners=0,incoming=0,rebates=0,bonus=0,outgoing=0,liability=0,paid=0,sessions=0,more=0,cashed=0,up=0,even=0,short=0,claims=0,extras=0
+   let partnerCost=0,active=0,entered=0,played=0,winners=0,incoming=0,rebates=0,bonus=0,outgoing=0,liability=0,paid=0,sessions=0,more=0,cashed=0,up=0,even=0,short=0,claims=0,extras=0
    for(let i=0;i<users;i++){
     let p=seats[i]
     if(month&&!p)continue
@@ -138,6 +142,7 @@ export async function monteCarlo(s,c=baseline,progress){
      if(!c.refill)continue
     }
     const behaviour=scenarioRandom(id),rng=scenarioRandom(id^0x547fe8a1),rewards=scenarioRandom(id^0x171babc3)
+    const chooseLayout=scenarioRandom(id^0x210b7c15)
     const profile=behaviour()*100
     let initial=0
     const carried=p?.wallet??0
@@ -148,7 +153,7 @@ export async function monteCarlo(s,c=baseline,progress){
      const protectedStart=month>0||c.newcomers===100||(c.newcomers>0&&scenarioRandom(id^0x4824c703)()*100<c.newcomers)
      initial=group.plan?units(c.deposit):0
      incoming+=initial;bonus+=units(c.gift);entered++
-     seats[i]=p={group,protectedStart,wallet:initial+units(c.gift),games:0,delta:0}
+     seats[i]=p={ref:scenarioRandom(id^0x293d53a1)()*100<c.invited,start:month*30,group,protectedStart,wallet:initial+units(c.gift),games:0,delta:0}
     }
     active++
     const {group}=p
@@ -168,11 +173,16 @@ export async function monteCarlo(s,c=baseline,progress){
       if(wallet<bet)break
       const m=rng()*100,r=rng()
       const pay=m<c.upgrade?(r*q.size<q.threshold?paidWin:paidLoss):
-        m<c.upgrade+c.air?(r<survive?flightPay:0):payouts[layout===null?Math.floor(r*48):layout*12+Math.floor(r*12)]
+        m<c.upgrade+c.air?(r<survive?flightPay:0):c.orbitPct&&chooseLayout()*100<c.orbitPct?orbitPay[Math.floor(r*12)]:payouts[layout===null?Math.floor(r*48):layout*12+Math.floor(r*12)]
       const slot=p.games+count+1
       const rebate=p.protectedStart&&slot<=3?welcomeUnits(slot,bet,pay):0
       wallet+=pay+rebate-bet;paid+=pay;count++
       rebates+=rebate;bonus+=rebate
+      if(p.ref&&wallet<300&&slot>=10&&month*30+day>p.start){
+       // Simulated instant settlement. Exclude amounts already withdrawn.
+       const amount=units(partnerShare(Math.min(-p.delta+initial+added*top+carried-taken-wallet+startingAllowance,units(c.deposit)+startingAllowance)))
+       if(amount){partnerCost+=amount;p.ref=false}
+      }
      }
      const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0
      wallet-=cash;taken+=cash
@@ -197,7 +207,7 @@ export async function monteCarlo(s,c=baseline,progress){
    const volume=sessions*bet,gross=volume-paid,costs=units(c.cost)+Math.round(outgoing*c.fee/100)
    if(opening+incoming-outgoing-liability!==gross-bonus)throw Error('Нарушен баланс модели')
    opening=liability
-   const net=gross-bonus-costs
+   const net=gross-bonus-costs-partnerCost
    cumulative+=net
    const row=history[month]
    row.active+=active;row.entered+=entered;row.played+=played;row.winners+=winners;row.unique+=unique;row.ahead+=ahead
@@ -206,9 +216,9 @@ export async function monteCarlo(s,c=baseline,progress){
    if(month)continue
    if(net<0)losses++
    if(net<=0)nonPositive++
-   budgets.push(coins(gross-costs-rebates-units(c.gift)*users)/(users*30))
+   budgets.push(coins(gross-costs-partnerCost-rebates-units(c.gift)*users)/(users*30))
    const record={sessions,more,cashed,up,even,down:users-up-even,short,claims,extras}
-   for(const [k,v] of Object.entries({net,gross,volume,paid,incoming,outgoing,liability,rebates,exposure:outgoing+liability,bonus,costs}))record[k]=coins(v)
+   for(const [k,v] of Object.entries({net,partnerCost,gross,volume,paid,incoming,outgoing,liability,rebates,exposure:outgoing+liability,bonus,costs}))record[k]=coins(v)
    for(const k in samples)samples[k].push(record[k])
   }
   if(progress&&(run+1)%Math.max(1,Math.floor(runs/100))===0)await progress(run+1,runs)
