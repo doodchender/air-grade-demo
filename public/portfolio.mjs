@@ -16,14 +16,13 @@ export function portfolioStudy(c,policy){
  }
  function operation(person,day,loss,balance,rounds,withdrawal,funded){
   cash[day]+=withdrawal
-  if(!person.ref)return
   if(funded)person.funded=true
-  if(!person.funded)return
   lossChanges[day]+=loss-(person.booked||0)
   person.booked=loss
+  if(!person.ref||!person.funded)return
   if(person.pending){person.pending.until=day;person.pending=null}
   if(balance<300&&rounds>=p.minRounds&&loss>0){
-   const event={guest:person.number,rounds,loss,hours:wait*24,due:day+wait,until:Infinity,base:0}
+   const event={day,guest:person.number,rounds,loss,hours:wait*24,due:day+wait,until:Infinity,base:0}
    candidates.push(event);person.pending=event
   }
  }
@@ -41,37 +40,33 @@ export function portfolioStudy(c,policy){
   opened=balance
  }
  function finish(){
-  const due=candidates.filter(r=>r.due<r.until).sort((a,b)=>a.due-b.due||a.guest-b.guest)
+  const due=[]
+  let opening=0,openingCost=0
   const bases=new Map(),queue=new Uint32Array(hosts)
-  let earned=0,committed=0,group=0,drawn=0,scheduled=0,eligible=[],saved=0,paid=0
+  let earned=0,committed=0,group=0,drawn=0,scheduled=0,saved=0,paid=0
   let approvals=0,previous=0,operating=0,fees=0
   const to=end+wait
   for(let day=1;day<=to;day++){
    if(day<=end){
     group+=lossChanges[day];drawn+=cash[day]
    }
-   while(scheduled<due.length&&due[scheduled].due===day){
-    const r=due[scheduled++]
-    r.base=bases.get(r.guest)||0
-    if(r.loss>r.base)eligible.push(r)
-   }
-   if(eligible.length){
-    eligible=eligible.filter(e=>day<e.until)
-    const costs=extra+Math.round(fixed*Math.min(day,end)/30)+Math.round(drawn*c.fee/100)
-    const plan=refPlan(p,group-costs,committed,eligible)
-    if(plan.allocated){
-     for(const a of plan.awards){
-      bases.set(a.guest,a.loss)
-      if(a.amount){
-       const host=a.guest%hosts
-       earned+=a.amount;approvals++
-       if(queue[host]++<p.dailyLimit)paid+=a.amount
-       else backlog.push([host,a.amount])
-      }
-     }
-     committed+=plan.allocated
-     eligible=[]
+   if(day<=end&&(day%p.periodDays===0||day===end)){
+    const eligible=candidates.filter(r=>r.day<=day&&r.until>day)
+    for(const r of eligible)r.base=bases.get(r.guest)||0
+    const costs=Math.round(fixed*day/30)+Math.round(drawn*c.fee/100)
+    const plan=refPlan(p,group-opening-(costs-openingCost)-extra,0,eligible)
+    opening=group;openingCost=costs
+    for(const a of plan.awards){
+     bases.set(a.guest,a.loss)
+     if(a.amount)due.push({...a,due:Math.max(day,a.due)})
     }
+    due.sort((a,b)=>a.due-b.due||a.guest-b.guest)
+   }
+   while(scheduled<due.length&&due[scheduled].due===day){
+    const a=due[scheduled++],host=a.guest%hosts
+    committed+=a.amount;earned+=a.amount;approvals++
+    if(queue[host]++<p.dailyLimit)paid+=a.amount
+    else backlog.push([host,a.amount])
    }
    if(day<=end&&day%30===0){
     const i=day/30-1,m=months[i]
@@ -80,7 +75,7 @@ export function portfolioStudy(c,policy){
     // Terminal cashouts are included in final settlement only.
     const charge=Math.round((drawn-(day===end?totals.balance:0))*c.fee/100)-fees
     fees+=charge
-    const result=coins(totals[i]-charge-fixed-(i?0:extra))-awards
+    const result=coins(totals[i]-charge-fixed-extra*(Math.ceil(day/p.periodDays)-Math.ceil((day-30)/p.periodDays)))-awards
     operating+=result
     m.net=(m.net||0)+result
     m.total=(m.total||0)+operating
@@ -95,11 +90,11 @@ export function portfolioStudy(c,policy){
      paid+=amount;return false
     })
    }
-   if(day>=end&&scheduled===due.length&&!eligible.length)break
+   if(day>=end&&scheduled===due.length)break
   }
   if(fees!==Math.round(totals.outgoing*c.fee/100))throw Error('Расходы на вывод не совпадают')
   if(drawn!==totals.outgoing+totals.balance||earned!==committed)throw Error('Ошибка сверки выплат')
-  const charges=Math.round(drawn*c.fee/100),expenses=fixed*c.months+extra
+  const charges=Math.round(drawn*c.fee/100),expenses=fixed*c.months+extra*Math.ceil(end/p.periodDays)
   const before=coins(totals.incoming-drawn-charges-expenses),result=before-committed
   if(Math.abs(operating+saved+coins(fees-charges)-before)>.0001)throw Error('Ошибка сверки месяцев')
   const metrics={incoming:coins(totals.incoming),withdrawn:coins(totals.outgoing),balance:coins(totals.balance),

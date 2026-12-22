@@ -27,7 +27,7 @@ export function demoStore(storage,items,starter){
   const u=JSON.parse(before||'null')||create()
   const migrate=u.options&&upgradeBonus(u.options)
   if(migrate)u.options={...u.options,...migrate,rev:u.options.rev+1}
-  let options={...defaults,...u.options}
+  let options={...defaults,...u.options,refPolicy:{...refDefaults,...u.options?.refPolicy}}
   const conflict=()=>{throw Object.assign(Error('Состояние изменилось. Проверьте сумму и выбор.'),{status:409})}
   if(path!=='state'&&b.last!==undefined&&b.last!==(u.events[0]?.id||0))conflict()
   if(path!=='state'&&b.rev!==undefined&&b.rev!==options.rev)conflict()

@@ -193,7 +193,7 @@ export async function monteCarlo(s,c=baseline,progress){
      }
      const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0
      wallet-=cash;taken+=cash
-     if(claim||count!==beforeCount||added!==beforeAdded||cash||(!day&&initial)){
+     if(claim||count!==beforeCount||added!==beforeAdded||cash||(!day&&(initial||month*30===p.start&&c.gift))){
       book.operation(p,month*30+day+1,-p.delta+initial+added*top+carried-taken-wallet,wallet,p.games+count,cash,!!initial||!!added)
      }
      if(p.ref&&(claim||count!==beforeCount||added!==beforeAdded||cash)){

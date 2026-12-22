@@ -255,3 +255,47 @@ form[data-form=balance] select,form[data-form=balance] input{flex:1 1 158px}
 .bookTools>div:has(button:nth-child(4)){flex-wrap:wrap}
 .bookTools>div:has(button:nth-child(4)) button{white-space:nowrap;min-width:64px}
 .bookSection .reportWrap th:first-child{min-width:95px}
+
+.growthPanel [hidden]{display:none!important}
+.growthPanel .growForm,.growthPanel fieldset{margin:0;padding:0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:13px;border:0}
+.growthPanel .growForm{padding:18px;border:1px solid #344858;background:#152532;border-radius:10px}
+.growthPanel .fields{grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch}
+.growthPanel .fields label,.fundPreview label{display:grid;align-content:space-between;gap:6px;color:#c5d6e5}
+.growthPanel .fields :is(input,select),.fundPreview input{min-width:0;width:100%;height:43px;font-size:15px}
+.growthPanel details{border-top:1px solid #304554;padding-top:12px;min-width:0}
+.growthPanel summary{font-weight:650;font-size:14px;cursor:pointer;color:#a6e2d4}
+.growthPanel details[open] .fields{margin-top:16px}
+.growthPanel .growActions,.growTarget,.fundPreview{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.growActions .primary{margin-left:auto}
+.growthPanel button,.growActions select{min-height:40px;font-size:13px}
+.growActions select{max-width:180px}
+.growthPanel .bookTitle{margin-block:10px}
+#growN{width:100%;accent-color:#77dabc;cursor:pointer;margin:8px 0 20px;padding:0}
+#growValue{font-size:25px;color:#ffbc80;vertical-align:middle}
+.growTarget{justify-content:space-between;margin-bottom:16px}
+.growTarget span{font-size:12px;color:#b1c9da}
+.growTarget h3{margin-top:4px;color:#85e6c6;font-size:21px}
+.growLines{display:grid;gap:12px;margin:12px 0}
+.growLines>div{display:grid;grid-template-columns:60px minmax(0,1fr) 100px 75px;align-items:center;gap:8px;font-size:14px;text-align:right}
+.growLines>div>span:first-child{text-align:left}
+.growLines>div>div{position:relative;height:14px;background:linear-gradient(90deg,transparent 49.8%,#7495a5 50%,transparent 50.2%),#1d3344}
+.growLines i{height:100%;display:block;position:absolute}
+.fundPreview{background:#10202d;border-left:3px solid #6ed6b0;padding:16px;gap:20px}
+.refPanel .row{flex-wrap:wrap;justify-content:start}
+@media(max-width:900px){.growthPanel .fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){
+ .growthPanel .growForm{padding:12px}.growthPanel .growActions>*{flex:1 1 43%;max-width:none;min-width:0}
+ .growthPanel .growActions .primary{flex-basis:100%}
+ .growthPanel .fields label{font-size:12px}
+ .growthPanel .fields :is(input,select){font-size:14px;padding:6px}
+ .growLines>div{grid-template-columns:45px minmax(0,1fr) 70px 55px;gap:4px;font-size:11px}
+ .growTarget button,.refPanel .row button{width:100%}
+}
+@media(max-width:365px){.growthPanel .fields{grid-template-columns:minmax(0,1fr)}}
+
+.adminNav,.adminNav label,.growQuick{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.adminNav label{font-size:12px;color:#a8bdcd;gap:8px}
+.adminNav select{font-size:13px;padding:8px 10px;width:auto}
+.growQuick{padding-top:10px;border-top:1px solid #394d5c}
+.growQuick b{font:700 16px/1.45 Mont,Arial;color:#90e6ca}
+@media(max-width:540px){.growQuick button,.adminNav label{width:100%}.adminNav select{max-width:60%}}

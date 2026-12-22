@@ -86,7 +86,8 @@ const isAccount=id=>id===1||!!one('SELECT 1 FROM identities WHERE owner=?',id)
 const token=()=>randomBytes(24).toString('hex')
 const rules=()=>{
  const {extras,...row}=one('SELECT * FROM settings')
- return {refPolicy:refDefaults,activity:activityDefaults,radar:93,...row,...JSON.parse(extras)}
+ const parsed=JSON.parse(extras)
+ return {activity:activityDefaults,radar:93,...row,...parsed,refPolicy:{...refDefaults,...parsed.refPolicy}}
 }
 const inventory=id=>all('SELECT inventory.id,item,issue_price AS price FROM inventory WHERE owner=? ORDER BY inventory.id',id)
 const add=(id,item)=>run('INSERT INTO inventory(owner,item,issue_price) SELECT ?,id,price FROM items WHERE id=?',id,item).lastInsertRowid
@@ -260,6 +261,7 @@ function action(path,b,id,now,admin) {
     }
     case '/api/admin/referrals':{
       const refPolicy=validateRefPolicy(b,check)
+      social.checkPeriod(now,refPolicy)
       run("UPDATE settings SET extras=json_set(extras,'$.refPolicy',json(?)),rev=rev+1",JSON.stringify(refPolicy))
       log(id,'settings',0,{refPolicy})
       break

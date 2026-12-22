@@ -1,8 +1,10 @@
+import {growthPanel} from './growth-ui.mjs'
+import {refDefaults} from './partners.mjs'
 import {forecastSample} from './forecast.mjs'
 import {savedForecast,portfolioTable,statementFile} from './statement.mjs'
 import {recoveryStress} from './recovery.mjs'
 import {localRounds,mixRounds} from './community.mjs'
-import {referralAdmin,referralView,inviteCode,updateCrewExample} from './referrals.mjs'
+import {fundPreview,referralAdmin,referralView,inviteCode,updateCrewExample} from './referrals.mjs'
 import {isOrbit} from './economy.mjs'
 import {playerView,playerEditor,providerMark,providers} from './profile.mjs'
 import {scenarioFields,baseline,monteCarlo,indicators,activityAt,journalSummary} from './operations.mjs'
@@ -73,6 +75,10 @@ async function request(path='state',data={}){
 function adopt(state){
   if(!order.length)order=shuffle(state.items.map(x=>x.id))
  if(!state.rules.radar){state.oldVersion=true;state.rules.radar=93}
+ if(!S){
+  const home=Number(localStorage.getItem?.(state.portable?'air-demo-home':'air-server-home'))
+  if(Number.isInteger(home)&&home>=0&&home<=(state.portable?6:10))tab=home
+ }
  S=state;clockDiff=S.now-Date.now()
   selected=inputs().map(x=>x.id)
   if(!item(target)?.enabled)target=null
@@ -355,11 +361,21 @@ async function simulateMonth(form,b){
   if(!lastModel&&form.isConnected)form.querySelector('[data-a=sheet]').disabled=true
  }
 }
+const growth=growthPanel(localStorage,toast)
+function growthAdmin(){return growth.view(S.rules,S.portable)}
+function showFund(form){
+ const value=k=>form.elements.namedItem(k).valueAsNumber
+ $('#fundPreview').textContent=fundPreview(value('budgetPct'),value('expenses'),$('#fundExample').valueAsNumber,num)
+}
 function refAdmin(){return referralAdmin(S,num)}
+function adminTabs(names){
+ const home=Number(localStorage.getItem?.(S.portable?'air-demo-home':'air-server-home'))
+ return '<div class="adminNav"><div class="tabs">'+names.map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')+'</div><label>При открытии<select id="adminHome">'+names.map((t,i)=>'<option value="'+i+'" '+(home===i?'selected':'')+'>'+t+'</option>').join('')+'</select></label></div>'
+}
 function demoAdmin(){
- const pages=[scenarioForm,overview,settingsForm,activityForm,calculator,refAdmin]
+ const pages=[scenarioForm,overview,settingsForm,activityForm,calculator,refAdmin,growthAdmin]
  $('main').innerHTML=`<section class="page"><div><h1>Админ-панель</h1><p>Настройки и статистика этого браузера</p></div>
- <div class="tabs">${['Монте-Карло','Сводка','Настройки','Лента и онлайн','За раунд','Рефералы'].map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')}</div>${pages[tab]()}</section>`
+ ${adminTabs(['Монте-Карло','Сводка','Настройки','Лента и онлайн','За раунд','Рефералы','Привлечение'])}${pages[tab]()}</section>`
  if(tab===2)forecast()
  if(tab===4)compute(S)
 }
@@ -526,9 +542,10 @@ function admin(){
  <form class="row" data-form="balance" data-id="${u.id}"><select name="source" aria-label="Тип операции"><option value="balance">Корректировка / подарок</option><option value="topup">Тестовый взнос (+)</option></select><input type="number" name="delta" required placeholder="Сумма со знаком"><button>Изменить баланс</button></form>
  <form class="row" data-form="grant" data-id="${u.id}"><select name="item">${options}</select><button>Выдать скин</button></form></div>`).join(''),
  ()=>`<form class="box" data-form="promo"><label>Код<input required name="code" placeholder="AIR2026" pattern="[a-zA-Z0-9_\\-]{3,24}"></label><label>Сумма<input required name="amount" type="number" min="1"></label><label>Всего активаций<input required name="maxUses" type="number" min="1" max="100000" value="100"></label><button class="primary">Создать или обновить</button></form>${a.codes.map((p,i)=>`<div class="box row">${esc(p.code)} ${cost(p.amount)} · Активаций ${p.count} / ${p.maxUses}${btn('toggle-'+i,p.enabled?'Отключить':'Включить')}</div>`).join('')}`,
- ()=>events(a.events,true),calculator,scenarioForm,overview,activityForm,refAdmin]
+ ()=>events(a.events,true),calculator,scenarioForm,overview,activityForm,refAdmin,growthAdmin]
+ if(tab===7&&!journalRows&&!journalRequest){showJournal(journalDays);return}
  $('main').innerHTML=`<section class="page"><div class="row"><h1>Админ-панель</h1>${btn('logout','Выйти')}</div>
- <div class="tabs">${['Настройки','Каталог','Игроки','Промокоды','Журнал','За раунд','Монте-Карло','Сводка','Лента и онлайн','Рефералы'].map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')}</div>${pages[tab]()}</section>`;forecast();compute(S)
+ ${adminTabs(['Настройки','Каталог','Игроки','Промокоды','Журнал','За раунд','Монте-Карло','Сводка','Лента и онлайн','Рефералы','Привлечение'])}${pages[tab]()}</section>`;forecast();compute(S)
 }
 async function send(path,data={},message='Готово'){
  if(busy)return
@@ -599,6 +616,8 @@ function showPick(){
  board();panel(1)
 }
 document.addEventListener('click',e=>{
+ const action=e.target.closest('[data-grow]')
+ if(action?.dataset.grow&&!busy){growth.action(action.dataset.grow,S.rules,render);return}
  const button=e.target.closest('[data-a]')
  if(!button||busy)return
  const [a,v]=button.dataset.a.split('-'),n=Number(v)
@@ -681,6 +700,11 @@ document.addEventListener('click',e=>{
    send('upgrade',{ids:selected,target,extra,last:S.events[0]?.id||0,odds:quote(base()+extra,item(target).price,S.rules).odds});break
   case 'daily':send('daily',{},'Бонус начислен');break
   case 'join':send('join',{period:n,ends:S.draws[n].ends},'Вы участвуете');break
+  case 'refreset':{
+   const form=$('[data-form=refpolicy]')
+   for(const [key,value] of Object.entries(refDefaults))form.elements.namedItem(key).value=value
+   showFund(form);break
+  }
   case 'period':showJournal(n);break
   case 'tab':tab=n;if(tab===(S.portable?1:7))showJournal(journalDays);else render();break
   case 'sheet':{
@@ -699,6 +723,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{
  const x=e.target
  if(busy)return
+ if(growth.input(S.rules,x))return
+ if(x.closest('[data-form=refpolicy]')){showFund(x.closest('form'));return}
  if(x.name==='chartRange')return
  if(x.closest('[data-form=simulation]')){lastModel=null;$('[data-a=sheet]').disabled=true;$('.bookNote').textContent='Параметры изменены. Пересчитайте прогноз.';$('#monthReport').textContent='Запустите расчёт для новых значений';return}
  if(x.closest('[data-form=settings]'))forecast()
@@ -717,6 +743,10 @@ document.addEventListener('input',e=>{
  if(x.dataset.game!==undefined){filters[x.dataset.game].game=+x.value;grid(+x.dataset.game)}
 })
 document.addEventListener('change',e=>{
+ if(e.target.id==='adminHome'){
+  localStorage.setItem(S.portable?'air-demo-home':'air-server-home',e.target.value)
+  toast('Стартовая вкладка сохранена');return
+ }
  if(e.target.id==='shelfGame'){profileGame=+e.target.value;render();$('#shelfGame')?.focus();return}
  if(e.target.id==='extra'&&!busy)grid(1)
  if(e.target.name==='cap'&&e.target.validity.valid){
@@ -724,6 +754,9 @@ document.addEventListener('change',e=>{
   const values=field.value.trim().split(/\s+/).map(Number)
   if(values.some(v=>v>cap))field.value=[...new Set(values.map(v=>Math.min(cap,v)))].join(' ')
  }
+})
+document.addEventListener('reset',e=>{
+ if(e.target.dataset.form==='refpolicy')setTimeout(()=>{if(e.target.isConnected)showFund(e.target)},0)
 })
 document.addEventListener('submit',e=>{
  e.preventDefault()
@@ -741,6 +774,7 @@ document.addEventListener('submit',e=>{
   localStorage[clientKey]=client=b.client;dialog.close();return
  case 'invite':send('invite',{code:b.code.trim().toUpperCase()},'Приглашение принято');return
  case 'profile':send('profile',{name:b.name,avatar:+b.avatar,showName:!!b.showName},'Профиль обновлён');return
+ case 'growth':growth.calculate(S.rules,form);return
  case 'simulation':simulateMonth(form,b);return
  case 'refpolicy':send('admin/referrals',Object.fromEntries(Object.entries(b).map(([k,v])=>[k,Number(v)])),'Правила сохранены');return
  case 'activity':send('admin/activity',{online:!!b.online,feed:!!b.feed,realOnly:!!b.realOnly,min:+b.min,max:+b.max,seconds:+b.seconds},'Настройки ленты сохранены');return

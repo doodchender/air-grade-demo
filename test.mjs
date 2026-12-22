@@ -236,9 +236,11 @@ try{
  assert(ledger[2].rounds>0&&ledger[2].staked>=500)
  for(const r of ledger)assert(Math.abs(r.staked-r.returned-r.profit)<1e-6)
  const defaults=settings.refPolicy
+ assert.equal(defaults.periodDays,180)
  assert.equal(defaults.holdDays,30)
  assert.equal(defaults.budgetPct,25)
- const refPolicy={...defaults,expenses:4000,holdDays:40,budgetPct:21,delayHours:72}
+ const refPolicy={...defaults,periodDays:90,expenses:4000,holdDays:40,budgetPct:21,delayHours:72}
+ await api('admin/referrals',{...refPolicy,rev,periodDays:0},400)
  await api('admin/referrals',{...refPolicy,rev,holdDays:0},400)
  await api('admin/referrals',{...refPolicy,rev,budgetPct:101},400)
  await api('admin/referrals',{...refPolicy,rev,delayHours:0},400)

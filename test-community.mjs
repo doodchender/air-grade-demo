@@ -21,11 +21,11 @@ db.exec(`CREATE TABLE players(id INTEGER PRIMARY KEY,name TEXT,balance REAL);
 const check=(ok,message)=>{if(!ok)throw Error(message)}
 const isAccount=id=>id!==3
 const credit=(id,n,kind)=>{assert.equal(kind,'referral');run('UPDATE players SET balance=balance+? WHERE id=?',n,id)}
-const getPolicy=()=>({...refDefaults,budgetPct:100})
+const getPolicy=()=>({...refDefaults,periodDays:3,budgetPct:100})
 const c=community({db,run,one,all,check,isAccount,credit,getPolicy})
 const now=Date.UTC(2025,0,1)
 let later=now+30*joinDelay
-const nextDay=()=>c.close(later+=joinDelay)
+const nextDay=()=>c.close(later+=(later<now+33*joinDelay?1:3)*joinDelay)
 const code=c.summary(1,now).code
 const second=c.summary(2,now).code
 assert.throws(()=>c.join(2,second,now))
@@ -147,12 +147,11 @@ for(let n=0;n<12;n++)for(const stake of [10,101,9999,10000])for(let rate=76;rate
 for(let i=10;i<21;i++){
  run('INSERT INTO players VALUES(?,?,0)',i,'player '+i)
  funding(i,100)
- run('INSERT INTO referrals(guest,host,joined,net,played) VALUES(?,?,?,?,?)',i,4,now,units(100),i===20?9:10)
+ run('INSERT INTO referrals(guest,host,joined,net,played) VALUES(?,?,?,?,?)',i,4,now,units(100),10)
 }
 nextDay()
 assert.equal(c.summary(4,later).available,500)
-run('UPDATE referrals SET played=10 WHERE guest=20')
-nextDay()
+assert.equal(c.summary(4,later).reserved,550)
 c.claim(4,later)
 assert.equal(c.summary(4,later).paid,10)
 assert.throws(()=>c.claim(4,later+1))
@@ -172,6 +171,7 @@ function portfolio(){
  const open=()=>community({db,run,one,all,check,isAccount:()=>true,getPolicy:()=>p,
   credit:(id,n)=>run('UPDATE players SET balance=balance+? WHERE id=?',n,id)})
  const c=open()
+ c.close(start)
  const event=(id,kind,amount,day=0)=>run('INSERT INTO events(owner,ts,kind,amount) VALUES(?,?,?,?)',id,start+D*day,kind,amount)
  const add=(id,host,loss)=>{
   run('INSERT OR IGNORE INTO players VALUES(?,?,0)',host,'host')
@@ -201,52 +201,76 @@ function portfolio(){
  assert.equal(close(58).committed,0)
  assert.throws(()=>c.claim(1,start+58*D))
  p.expenses=2000
- const approved=close(59)
- assert.equal(approved.profit,14000)
- assert.equal(approved.cap,3500)
- assert.equal(approved.reserved,3500)
- assert.equal(view(2,59).available,1750)
- assert.equal(open().summary(1,start+59*D).available,1750)
- c.claim(2,start+59*D)
- assert.throws(()=>c.claim(2,start+59*D))
- assert.equal(close(59).reserved,1750)
- assert.equal(close(59).earned,1750)
- // Profit falls below the committed amount, without invalidating the other reservation.
+ assert.equal(close(59).cap,2800)
+ assert.equal(view(2,59).available,0)
+ assert.equal(view(2,60).estimate,1400)
+ assert.throws(()=>c.claim(2,start+179*D))
+ const approved=close(180)
+ assert.equal(approved.history[0].profit,units(14000))
+ assert.equal(approved.history[0].allocated,2800)
+ assert.equal(approved.reserved,2800)
+ assert.equal(view(2,180).available,1400)
+ assert.equal(open().summary(1,start+180*D).available,1400)
+ c.claim(2,start+180*D)
+ assert.throws(()=>c.claim(2,start+180*D))
+ assert.equal(close(180).reserved,1400)
+ assert.equal(close(180).earned,1400)
  run('UPDATE players SET balance=40000 WHERE id=13')
- assert.equal(close(60).cap,0)
- assert.equal(view(1,60).available,1750)
- c.claim(1,start+60*D)
+ assert.equal(close(181).cap,0)
+ assert.equal(view(1,181).available,1400)
+ c.claim(1,start+181*D)
  run('UPDATE players SET balance=14000 WHERE id=13')
- p.budgetPct=100
- assert.equal(close(61).committed,3500) // no second award on a previously scaled loss
- event(12,'topup',4000,61)
+ p.budgetPct=100;p.expenses=0
+ assert.equal(close(182).committed,2800)
+ event(12,'topup',4000,190)
  run('UPDATE referrals SET net=net+? WHERE guest=12',units(4000))
- assert.equal(close(90).committed,3500)
- assert.equal(close(91).committed,5500)
- assert.equal(view(2,91).available,2000)
+ assert.equal(close(359).committed,2800)
+ assert.equal(close(360).committed,4800)
+ assert.equal(view(2,360).available,2000)
+ assert.equal(close(540).committed,4800)
+ assert.throws(()=>c.checkPeriod(start+545*D,{periodDays:4}))
 }
 {
- const {event,add,close,view,run,p}=portfolio()
+ const {event,add,close,view,run,p,c}=portfolio()
  add(11,1,10000)
- // A second deposit, a win and full withdrawal before maturity leave only 2000 of loss.
- event(11,'topup',3000,20);event(11,'balance',-11000,20)
+ event(11,'topup',3000,170);event(11,'balance',-11000,170)
  run('UPDATE referrals SET net=? WHERE guest=11',units(2000))
- assert.equal(close(30).reserved,0)
- assert.equal(close(49).reserved,0)
- p.expenses=3000
- assert.equal(close(50).reserved,0)
+ assert.equal(close(179).reserved,0)
+ assert.equal(close(180).pendingAmount,400)
+ assert.equal(close(199).reserved,0)
+ assert.throws(()=>c.claim(1,start+199*D))
+ assert.equal(close(200).reserved,400)
+ assert.equal(view(1,200).available,400)
+}
+{
+ const {add,close,p,run,one}=portfolio()
+ add(11,1,10000);p.expenses=10000
+ assert.equal(close(180).reserved,0)
  p.expenses=0
- assert.equal(close(51).reserved,500)
- assert.equal(view(1,51).available,500)
+ add(12,2,10000)
+ assert.equal(close(360).reserved,2000)
+ assert.equal(one('SELECT count(*) n FROM ref_awards WHERE guest=11').n,0)
 }
 {
  const {add,run,open,close,view,one}=portfolio()
  add(11,1,10000)
  run('UPDATE referrals SET reward=5000,paid_at=?',start)
  open();open()
- assert.equal(close(31).committed,5000)
- assert.equal(view(1,31).available,0)
+ assert.equal(close(180).committed,5000)
+ assert.equal(view(1,180).available,0)
  assert.equal(one('SELECT count(*) n FROM referral_payments').n,1)
+}
+{
+ const {add,event,run,close,view}=portfolio()
+ add(11,1,10000)
+ run("INSERT INTO players VALUES(20,'direct',18000)")
+ event(20,'topup',10000)
+ event(11,'loss',0,179.6)
+ const r=close(180)
+ assert.equal(r.history[0].cap,400)
+ assert.equal(view(1,180).pendingAmount,0)
+ assert.equal(view(1,181).pendingAmount,400)
+ assert.equal(view(1,210).available,400)
 }
 for(let n=1;n<80;n++){
  const a=Array.from({length:n},(_,i)=>({guest:i,request:i*97+11}))
@@ -256,6 +280,6 @@ for(let n=1;n<80;n++){
  assert.deepEqual(out,refSplit(a.reverse(),budget))
  assert(out.every(r=>r.amount>=0&&r.amount<=r.request))
 }
-assert.equal(refSample(refDefaults,start,true).reserved,22500)
+assert.equal(refSample(refDefaults,start,true).committed,18000)
 assert.equal(refSample({...refDefaults,holdDays:99},start,true).reserved,0)
 console.log('OK: 1200 Orbit cases, privacy, stream, duplicates, self-invite, residual assets, grants, expiry, delayed stats, hold reset, portfolio caps, reservations, partial payouts and migration')

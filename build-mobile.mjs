@@ -5,7 +5,7 @@ import {rarities} from './rarity.mjs'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 const read=f=>readFileSync(f,'utf8').replaceAll('\r','')
 const items=catalog.map(([name,price,tone,game,file],id)=>({name,price,tone,game,file,id,enabled:1,...rarities[id]}))
-const files=['public/math','public/community','public/partners','public/referrals','public/economy','public/recovery','public/portfolio','public/forecast','public/statement','public/operations','public/profile','public/sky','public/metal','public/check','public/radar','portable']
+const files=['public/math','public/community','public/partners','public/referrals','public/economy','public/recovery','public/portfolio','public/forecast','public/statement','public/operations','public/growth','public/growth-sample','public/growth-ui','public/profile','public/sky','public/metal','public/check','public/radar','portable']
 const flatten=src=>src.replace(/^import .*$/gm,'').replace(/^export /gm,'')
 const modules=files.map(f=>flatten(read(f+'.mjs'))).join('\n')
 const app=flatten(read('public/app.mjs'))
@@ -31,9 +31,9 @@ const app=flatten(read('public/app.mjs'))
  .replaceAll('Секрет сервера','Секрет симулятора').replaceAll('сервер фиксирует','симулятор фиксирует')
  .replaceAll('после результата сервера','после расчёта')
  .replace('AIR GRADE · Демо · Без вывода предметов','NorthFox · Автономное демо · Без вывода')
- .replace("document.addEventListener('click',e=>{\n const button=",`document.addEventListener('click',e=>{
+ .replace("document.addEventListener('click',e=>{\n const action=",`document.addEventListener('click',e=>{
  if(busy&&e.target.closest('a')){e.preventDefault();return}
- const button=`)
+ const action=`)
  .replace("init()\n\nconst routeSteps",`window.addEventListener('hashchange',()=>{dialog.close();if(S&&!busy)render();scrollTo(0,0)})
 init()
 

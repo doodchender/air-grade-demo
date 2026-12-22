@@ -41,7 +41,7 @@ export function community({db,run,one,all,check,isAccount,credit,getPolicy=()=>r
   else return
   run('UPDATE referrals SET net=net+?,played=played+? WHERE guest=?',delta,+!!round,owner)
  }
- const policy=()=>getPolicy()
+ const policy=()=>({...refDefaults,...getPolicy()})
  const rounds="'win','loss','crash','delivery','radar'"
  const movement=rounds+",'topup','balance','grant','prize','daily','code','referral','buy','sell','takeoff'"
  db.exec(`CREATE TABLE IF NOT EXISTS ref_batches(day INTEGER PRIMARY KEY,ts INTEGER,profit INTEGER,cap INTEGER,allocated INTEGER,policy TEXT);
@@ -50,24 +50,46 @@ export function community({db,run,one,all,check,isAccount,credit,getPolicy=()=>r
  amount INTEGER NOT NULL,approved INTEGER NOT NULL,paid INTEGER,UNIQUE(guest,loss));
  CREATE INDEX IF NOT EXISTS ref_queue ON ref_awards(host,paid,id);
  CREATE INDEX IF NOT EXISTS ref_activity ON events(owner,ts,kind);`)
- function liabilities(host){
+ function liabilities(host,now){
   const where=host==null?'':' WHERE host=?',args=host==null?[]:[host]
   const {earned,paid}=one('SELECT coalesce(sum(amount),0) earned,count(*) paid FROM referral_payments'+where,...args)
-  const {reserved,waiting}=one('SELECT coalesce(sum(amount),0) reserved,count(*) waiting FROM ref_awards WHERE paid IS NULL'+(where?' AND host=?':''),...args)
-  return {earned,paid,reserved,confirmed:paid+waiting,committed:earned+reserved}
+  const {reserved,waiting}=one('SELECT coalesce(sum(amount),0) reserved,count(*) waiting FROM ref_awards WHERE paid IS NULL AND approved<=?'+(where?' AND host=?':''),now,...args)
+  const pendingAmount=one('SELECT coalesce(sum(amount),0) n FROM ref_awards WHERE paid IS NULL AND approved>?'+(where?' AND host=? AND id NOT IN (SELECT award FROM ref_visibility WHERE visible>?)':''),now,...(where?[host,now]:[])).n
+  return {pendingAmount,earned,paid,reserved,confirmed:paid+waiting,committed:earned+reserved}
  }
- // Executed inside the same BEGIN IMMEDIATE as the request, before any wallet changes.
- function close(now){
-  const day=Math.floor(now/joinDelay)
-  if(one('SELECT 1 FROM ref_batches WHERE day=?',day))return
-  const p=policy(),entries=[]
-  let profit=-units(p.expenses)
+ // The opening balance is cumulative. Each close charges only the change since
+ // the preceding boundary. A closed period is immutable, including hold dates.
+ db.exec(`CREATE TABLE IF NOT EXISTS ref_clock(id INTEGER PRIMARY KEY,started INTEGER NOT NULL,opening INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS ref_periods(started INTEGER PRIMARY KEY,ends INTEGER UNIQUE,profit INTEGER,cap INTEGER,allocated INTEGER,policy TEXT);
+ CREATE TABLE IF NOT EXISTS ref_visibility(award INTEGER PRIMARY KEY,visible INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS ref_marks(guest INTEGER PRIMARY KEY,loss INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS ref_estimates(day INTEGER,host INTEGER,amount INTEGER,PRIMARY KEY(day,host));`)
+ function checkPeriod(now,p){
+  const first=one('SELECT started FROM ref_clock WHERE id=1')
+  check(!first||first.started+p.periodDays>Math.floor(now/joinDelay),'Выберите срок, который закончится после сегодняшнего дня')
+ }
+ function directResult(){
+  const rows=all(`SELECT p.balance,coalesce(f.stake,0) flight,
+    (SELECT coalesce(sum(issue_price),0) FROM inventory WHERE owner=p.id) items,
+    (SELECT sum(amount) FROM events WHERE owner=p.id AND
+     (kind IN ('topup','referral') OR (kind='balance' AND amount<0))) funding
+    FROM players p LEFT JOIN flights f ON f.owner=p.id
+    WHERE NOT EXISTS(SELECT 1 FROM referrals WHERE guest=p.id)
+     AND EXISTS(SELECT 1 FROM events WHERE owner=p.id AND kind='topup')`)
+  return rows.reduce((total,r)=>total+units(r.funding)-units(r.balance)-units(r.items)-units(r.flight),0)
+ }
+ function snapshot(opening,p){
+  const entries=[]
+  // A funded player without a referral can also win. Include their outstanding
+  // assets in the same period cap, but never create an award for them.
+  let gross=directResult()
   const rows=all(`SELECT r.*,p.balance,f.stake flight,
    (SELECT sum(amount) FROM events WHERE owner=r.guest AND kind='topup') deposits,
    (SELECT coalesce(sum(amount),0) FROM events WHERE owner=r.guest AND kind='balance' AND amount<0) withdrawals,
    (SELECT coalesce(sum(amount),0) FROM events WHERE owner=r.guest AND kind='referral') credits,
    (SELECT max(ts) FROM events WHERE owner=r.guest AND kind IN (${movement})) latest,
    (SELECT coalesce(sum(issue_price),0) FROM inventory WHERE owner=r.guest) items,
+   (SELECT loss FROM ref_marks WHERE guest=r.guest) mark,
    (SELECT max(loss) FROM ref_awards WHERE guest=r.guest) settled,
    (SELECT max(loss_units) FROM referral_payments WHERE guest=r.guest) historical
    FROM referrals r JOIN players p ON p.id=r.guest LEFT JOIN flights f ON f.owner=r.guest`)
@@ -76,20 +98,52 @@ export function community({db,run,one,all,check,isAccount,credit,getPolicy=()=>r
    const assets=units(r.balance)+units(r.items)+units(r.flight??0)
    const loss=Math.min(r.net,units(r.deposits)+units(r.withdrawals)-assets)
    // Include winners. Referral credits are accounted for separately in liabilities.
-   profit+=loss+units(r.credits)
+   gross+=loss+units(r.credits)
    if(r.balance>=1||r.items||r.flight!=null)continue
-   const base=r.settled??Math.max(r.historical??0,units((r.reward||0)*2))
+   const base=Math.max(r.mark||0,r.settled??Math.max(r.historical??0,units((r.reward||0)*2)))
    if(loss>base)entries.push({guest:r.guest,host:r.host,base,loss,rounds:r.played,
-     hours:(day*joinDelay-Math.max(r.joined,r.latest||0))/3600000})
+     hours:Infinity,latest:Math.max(r.joined,r.latest||0)})
   }
-  const plan=refPlan(p,profit,liabilities().committed,entries)
-  run('INSERT INTO ref_batches VALUES(?,?,?,?,?,?)',day,now,profit,plan.cap,plan.allocated,JSON.stringify(p))
-  if(plan.allocated>0)for(const a of plan.awards)
-   run('INSERT INTO ref_awards(guest,host,loss,amount,approved,paid) VALUES (?,?,?,?,?,?)',a.guest,a.host,a.loss,a.amount,now,a.amount?null:now)
+  const profit=gross-opening-units(p.expenses)
+  return {gross,profit,plan:refPlan(p,profit,0,entries)}
+ }
+ function close(now){
+  const day=Math.floor(now/joinDelay),p=policy()
+  let clock=one('SELECT * FROM ref_clock WHERE id=1')
+  if(!clock){
+   // Import legacy liabilities without using the same historic gain as fresh profit.
+   const last=one('SELECT profit,policy FROM ref_batches ORDER BY day DESC LIMIT 1')
+   const opening=last?last.profit+units(JSON.parse(last.policy).expenses||0)+directResult():0
+   run('INSERT INTO ref_clock VALUES(1,?,?)',day,opening)
+   clock={started:day,opening}
+  }
+  const ends=clock.started+p.periodDays
+  if(day<ends&&one('SELECT 1 FROM ref_batches WHERE day=?',day))return
+  let {gross,profit,plan}=snapshot(clock.opening,p)
+  if(day>=ends){
+   run('INSERT INTO ref_periods VALUES(?,?,?,?,?,?)',clock.started,ends,profit,plan.cap,plan.allocated,JSON.stringify(p))
+   for(const a of plan.awards){
+    run('INSERT OR REPLACE INTO ref_marks(guest,loss) VALUES(?,?)',a.guest,a.loss)
+    if(!a.amount)continue
+    const release=Math.max(ends*joinDelay,a.latest+Math.max(p.delayHours*3600000,p.holdDays*joinDelay))
+    const award=run('INSERT INTO ref_awards(guest,host,loss,amount,approved) VALUES(?,?,?,?,?)',a.guest,a.host,a.loss,a.amount,release)
+    run('INSERT INTO ref_visibility VALUES(?,?)',award.lastInsertRowid,a.latest+p.delayHours*3600000)
+   }
+   // No requests means no intervening wallet movements. Skip empty windows.
+   const started=ends+Math.floor((day-ends)/p.periodDays)*p.periodDays
+   run('UPDATE ref_clock SET started=?,opening=? WHERE id=1',started,gross)
+   profit=-units(p.expenses)
+   plan=refPlan(p,profit,0,[])
+  }
+  run('INSERT OR REPLACE INTO ref_batches VALUES(?,?,?,?,?,?)',day,now,profit,plan.cap,plan.allocated,JSON.stringify(p))
+  const preview=new Map()
+  for(const a of plan.awards)preview.set(a.host,(preview.get(a.host)||0)+a.amount)
+  for(const [id,n] of preview)run('INSERT OR REPLACE INTO ref_estimates VALUES(?,?,?)',day,id,n)
+  run('DELETE FROM ref_estimates WHERE day<?',day-9)
  }
  function ready(host,now){
   const remaining=Math.max(0,policy().dailyLimit-one('SELECT count(*) n FROM referral_payments WHERE host=? AND paid_at>?',host,now-joinDelay).n)
-  return all('SELECT * FROM ref_awards WHERE host=? AND paid IS NULL ORDER BY id LIMIT ?',host,remaining)
+  return all('SELECT * FROM ref_awards WHERE host=? AND paid IS NULL AND approved<=? ORDER BY approved,id LIMIT ?',host,now,remaining)
  }
  function stats(host,now){
   const until=Math.floor(now/3600000)*3600000-policy().delayHours*3600000
@@ -100,12 +154,16 @@ export function community({db,run,one,all,check,isAccount,credit,getPolicy=()=>r
   for(const r of all('SELECT CAST((?-joined)/86400000 AS INTEGER) age,count(*) n FROM referrals r WHERE joined>? AND joined<=?'+filter+' GROUP BY age',until,from,until,...args))trend[6-r.age]=r.n
   const recent=one(`SELECT count(DISTINCT r.guest) active,count(*) rounds FROM referrals r JOIN events e ON e.owner=r.guest
    WHERE e.ts>? AND e.ts<=? AND e.ts>=r.joined AND e.kind IN (${rounds})`+filter,from,until,...args)
-  return {invited,trend,until,...recent,...liabilities(host)}
+  const {started}=one('SELECT started FROM ref_clock WHERE id=1')||{started:Math.floor(now/joinDelay)}
+  const cutoff=one('SELECT max(day) d FROM ref_batches WHERE day BETWEEN ? AND ?',started,Math.floor(until/joinDelay)).d
+  const estimate=host==null?0:one('SELECT amount FROM ref_estimates WHERE host=? AND day=?',host,cutoff)?.amount||0
+  return {invited,trend,until,estimate,ends:(started+policy().periodDays)*joinDelay,...recent,...liabilities(host,now)}
  }
  function report(now){
   const last=one('SELECT ts,profit,cap,allocated,policy FROM ref_batches ORDER BY day DESC LIMIT 1')
   const s=stats(null,now)
-  return {...s,profit:coins(last.profit),cap:last.cap,closed:last.ts,remaining:Math.max(0,last.cap-s.committed),
+  const history=all('SELECT started,ends,profit,cap,allocated FROM ref_periods ORDER BY ends DESC LIMIT 6')
+  return {...s,history,profit:coins(last.profit),cap:last.cap,closed:last.ts,estimated:last.allocated,remaining:Math.max(0,last.cap-last.allocated),
    pending:last.policy!==JSON.stringify(policy())}
  }
  function summary(id,now){
@@ -141,5 +199,5 @@ export function community({db,run,one,all,check,isAccount,credit,getPolicy=()=>r
   check(amount>0,'Сейчас нет доступных начислений',409)
   credit(id,amount,'referral',{count})
  }
- return {observe,summary,join,claim,stream,close,report}
+ return {observe,summary,join,claim,stream,close,report,checkPeriod}
 }

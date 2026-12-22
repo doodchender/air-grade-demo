@@ -18,10 +18,10 @@ function example(when,policy={}){
  b.finish()
  return b.report().means
 }
-assert.equal(example(32).partners,2500)
-assert.equal(example(32).result,1500)
-assert.equal(example(31).partners,1000)
-assert.equal(example(32,{holdDays:60}).later,1000)
+assert.equal(example(32).partners,800)
+assert.equal(example(32).result,3200)
+assert.equal(example(31).partners,800)
+assert.equal(example(32,{holdDays:60}).later,800)
 assert.equal(example(32,{holdDays:60}).paid,0)
 assert.equal(example(32,{minRounds:11}).partners,0)
 assert.equal(example(32,{budgetPct:0}).partners,0)
@@ -32,8 +32,9 @@ assert.equal(example(32,{expenses:10000}).partners,0)
  for(const i of [0,10])b.operation({ref:true,number:i},29,units(1000),0,10,0,true)
  b.month(0,units(2000),0,0,0,units(2000),2,0,2);b.finish()
  const m=b.report().means
- assert.equal(m.approved,500);assert.equal(m.paid,250);assert.equal(m.reserve,250);assert.equal(m.result,1500)
+ assert.equal(m.approved,400);assert.equal(m.paid,200);assert.equal(m.reserve,200);assert.equal(m.result,1600)
 }
+assert.equal(example(32,{periodDays:30}).partners,2000)
 const cfg={...scenario,runs:100}
 const a=(await monteCarlo(settings,cfg)).portfolio
 const z=(await monteCarlo({...settings,refPolicy:{...settings.refPolicy,budgetPct:0}},cfg)).portfolio

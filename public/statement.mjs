@@ -30,7 +30,7 @@ export function portfolioTable(data,c){
  const {means:m,ranges:r,series,p,hosts,wait}=data
  const rows=[['Взносы',m.incoming],['Выводы за срок',-m.withdrawn],['Остаток к выводу',-m.balance],['Комиссии',-m.fees],['Расходы',-m.expenses],['До наград',m.before],['Реферерам',-m.partners],['Чистый итог',m.result]]
  const firstLoss=series.findIndex(v=>v.net<0)
- const fraction=m.before>0?pctView(m.partners/m.before*100):'—'
+ const fraction=m.result>0?pctView(m.partners/m.result*100):'—'
  const metrics=[
  ['Итог площадки',signedView(m.result),'Убыток в '+pctView(r.result.loss)+' прогонов'],
  ['Выводы игроков',roundView(m.payout),'Включая остаток '+roundView(m.balance)],
@@ -51,13 +51,13 @@ export function portfolioTable(data,c){
  <tbody>${series.map((m,i)=>`<tr><th>${i+1}</th>${dataCols.map(([k])=>`<td>${k==='net'||k==='total'?signedView(m[k]):roundView(m[k])}</td>`).join('')}<td>${pctView(m.losses*100)}</td></tr>`).join('')}</tbody></table></div>
  <p>К концу срока у площадки ${roundView(m.operating)} после резерва. При полном закрытии игроки выводят ещё ${roundView(m.balance)}. Остатки уже вычтены из прибыли. Дополнительно учитываем комиссию за их вывод и поздние награды.</p></div>
  <div class="bookSection"><h3>Реферальные выплаты</h3>
- <div class="bookStrip">${[['Выдано',m.paid],['В резерве',m.reserve],['После холда',m.later],['Доля прибыли',fraction]].map(([k,v])=>`<div>${k}<b>${typeof v==='string'?v:roundView(v)}</b></div>`).join('')}</div>
- <p>Холд ${p.holdDays} дн. · бюджет ${p.budgetPct}% · ставка до ${p.sharePct}% · минимум ${p.minRounds} раундов. Лимит пересчитывается ежедневно. Подтверждённое сохраняется, даже если прибыль позже снизилась. Поэтому доля от итоговой прибыли может превысить ${p.budgetPct}%.</p>
+ <div class="bookStrip">${[['Выдано',m.paid],['В резерве',m.reserve],['После холда',m.later],['К чистому итогу',fraction]].map(([k,v])=>`<div>${k}<b>${typeof v==='string'?v:roundView(v)}</b></div>`).join('')}</div>
+ <p>Холд ${p.holdDays} дн. · бюджет ${p.budgetPct}% · ставка до ${p.sharePct}% · минимум ${p.minRounds} раундов. Сверка каждые ${p.periodDays} дн. Фонд ограничен долей чистого итога каждого периода. В конце прогноза условно закрываем последний неполный период. Соотношение средних по всем прогонам может отличаться из-за убыточных периодов.</p>
  <p>${hosts} приглашающих забирают до ${p.dailyLimit} наград в сутки каждый. После финального вывода отслеживаем ещё ${wait} дн. без новых игр и затрат. Награды за пределами срока включены в итог.</p></div>
  <div class="bookSection"><h3>Разброс результатов</h3>
  <div class="bookScroll"><table><thead><tr><th>За весь срок</th><th>Нижние 5%</th><th>Медиана</th><th>Верхние 5%</th><th>Среднее</th></tr></thead>
  <tbody>${[['result','Прибыль'],['payout','Игрокам'],['partners','Реферерам']].map(([key,title])=>`<tr><th>${title}</th>${[r[key].p05,r[key].median,r[key].p95,m[key]].map(v=>'<td>'+roundView(v)+'</td>').join('')}</tr>`).join('')}</tbody></table></div>
- <p>Среднее по прогонам. Суммы округлены до монеты. Доля убыточных прогонов до наград — ${pctView(r.before.loss)}, после — ${pctView(r.result.loss)}. Расходы составляют ${roundView(c.cost)} в месяц плюс ${roundView(p.expenses)} из настроек рефералов за весь срок. Не указывайте один расход дважды.</p></div>
+ <p>Среднее по прогонам. Суммы округлены до монеты. Доля убыточных прогонов до наград — ${pctView(r.before.loss)}, после — ${pctView(r.result.loss)}. Расходы составляют ${roundView(c.cost)} в месяц плюс ${roundView(p.expenses)} из настроек рефералов за период. Не указывайте один расход дважды.</p></div>
  </section>`
 }
 export function statementCsv(data,c){

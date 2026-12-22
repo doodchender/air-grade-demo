@@ -99,12 +99,13 @@ function mixRounds(live,synthetic){
 
 
 
-const refDefaults={holdDays:30,budgetPct:25,sharePct:50,delayHours:24,minRounds:10,dailyLimit:10,expenses:0}
+const refDefaults={periodDays:180,holdDays:30,budgetPct:25,sharePct:50,delayHours:24,minRounds:10,dailyLimit:10,expenses:0}
 const refFields=[
- ['holdDays','Холд, дней',1,365],['budgetPct','Бюджет от прибыли, %',0,100],
+ ['periodDays','Расчётный период, дней',1,730],
+ ['holdDays','Холд, дней',1,365],['budgetPct','Лимит от чистой прибыли, %',0,100],
  ['sharePct','Доля от потери, %',0,100],['delayHours','Задержка статистики, ч',1,168],
  ['minRounds','Минимум раундов',1,10000],['dailyLimit','Начислений за 24 ч',1,1000],
- ['expenses','Расходы за всё время, мон.',0,1000000000]
+ ['expenses','Расходы за период, мон.',0,1000000000]
 ]
 function validateRefPolicy(b,check){
  return Object.fromEntries(refFields.map(([key,label,min,max])=>{
@@ -128,8 +129,12 @@ function refSplit(requests,budget){
  }).sort((a,b)=>a.rem===b.rem?a.r.guest-b.r.guest:a.rem>b.rem?1:-1)
  return ranked.map(({r,amount},i)=>({...r,amount:amount+Number(i<left)}))
 }
+// F <= p/100 * (P-F), therefore F <= P*p/(100+p). Round down once.
+function refCap(profitUnits,pct){
+ return Number(BigInt(Math.max(0,profitUnits))*BigInt(pct)/(300n*BigInt(100+pct)))
+}
 function refPlan(p,profitUnits,committed,entries){
- const cap=refPortion(profitUnits,p.budgetPct)
+ const cap=refCap(profitUnits,p.budgetPct)
  const budget=Math.max(0,cap-committed)
  const requests=entries.filter(e=>e.rounds>=p.minRounds&&e.hours>=Math.max(p.delayHours,24*p.holdDays))
   .map(e=>({...e,request:refPortion(e.loss,p.sharePct)-refPortion(e.base,p.sharePct)}))
@@ -143,10 +148,11 @@ function refSample(p,now,admin){
  const guests=Array.from({length:100},(_,i)=>({guest:i+1,loss:units(2000),base:0,
   hours:24*(i<60?20+i:1+(i*5)%13),rounds:10+i%15}))
  const profit=90000-p.expenses
- const plan=refPlan(p,units(profit),0,guests.slice(0,60))
+ const plan=refPlan(p,units(profit),0,guests.slice(0,60).map(g=>({...g,hours:Infinity})))
  const visible=guests.filter(g=>g.hours+12>=p.delayHours&& (admin||g.guest%4===0))
  const visibleIds=new Set(visible.map(g=>g.guest))
- const own=plan.awards.filter(g=>visibleIds.has(g.guest)&&g.amount)
+ const all=plan.awards.filter(g=>visibleIds.has(g.guest)&&g.amount)
+ const own=all.filter(g=>guests[g.guest-1].hours>=Math.max(p.delayHours,24*p.holdDays))
  const until=now-p.delayHours*3600000
  const trend=Array(7).fill(0)
  for(const g of visible){
@@ -154,7 +160,7 @@ function refSample(p,now,admin){
   if(age<7)trend[6-age]++
  }
  const recent=visible.filter(g=>g.hours>=p.delayHours&&g.hours<p.delayHours+168)
- return {until,trend,invited:visible.length,active:recent.length,rounds:recent.reduce((n,g)=>n+g.rounds,0),
+ return {pendingAmount:all.reduce((n,g)=>n+g.amount,0)-own.reduce((n,g)=>n+g.amount,0),until,trend,invited:visible.length,active:recent.length,rounds:recent.reduce((n,g)=>n+g.rounds,0),
   earned:0,available:own.slice(0,p.dailyLimit).reduce((n,g)=>n+g.amount,0),
   reserved:own.reduce((n,g)=>n+g.amount,0),paid:0,confirmed:own.length,
   ...(admin?{profit,cap:plan.cap,remaining:plan.remaining,committed:plan.allocated}:{} )}
@@ -218,14 +224,14 @@ function refExample(p,values){
  if(!values.every((n,i)=>Number.isSafeInteger(n)&&Math.abs(n)<=1000000000&&(i===4||n>=0)))return null
  const loss=Math.max(0,incoming-outgoing-assets)
  const share=Math.max(0,refPortion(units(loss),p.sharePct)-refPortion(units(base),p.sharePct))
- const budget=Math.max(0,refPortion(units(profit),p.budgetPct)-obligations)
+ const budget=Math.max(0,refCap(units(profit),p.budgetPct)-obligations)
  const held=!!assets||days*24<Math.max(p.delayHours,p.holdDays*24)
  const payment=held?0:refSplit([{guest:1,request:share},{guest:2,request:others}],budget).find(e=>e.guest===1).amount
  return {loss,share,budget,payment,status:!share?'Нет прироста':assets?'Есть остаток':held?'Идёт холд':!budget?'Нет бюджета':payment<share?'Делим бюджет':'Подтверждено'}
 }
 const refInputs=[
  ['crewLoss','Все взносы',50000],['crewOut','Выведено',0],['crewAssets','Остаток с предметами',0],
- ['crewPaid','Уже учтённая потеря',0],['crewProfit','Прибыль всей группы',50000],['crewUsed','Выдано и в резерве',0],
+ ['crewPaid','Уже учтённая потеря',0],['crewProfit','Прибыль всей группы',50000],['crewUsed','Уже распределено за период',0],
  ['crewOthers','Доли остальных',0],['crewDays','Дней без операций',30]
 ]
 function updateCrewExample(index,cost,num,p){
@@ -252,24 +258,31 @@ function refMetrics(s,r,p,num,admin=false){
  <div class="refOverview"><dl>${numbers.map(([t,v])=>`<div><dt>${t}</dt><dd>${num(v)}</dd></div>`).join('')}</dl>
  <section><h3>Новые приглашения · 7 дней</h3><div class="refTrend">${r.trend.map((n,i)=>`<div><b>${n}</b><meter min="0" max="${max}" value="${n}" aria-label="Приглашений за сутки"></meter><small>${date(r.until-(6-i)*86400000)}</small></div>`).join('')}</div></section></div>
  <p>Приглашения и активность на ${date(r.until,true)} · задержка ${p.delayHours} ч. Суммы в монетах. В резерв входят все подтверждённые награды, которые ещё не забрали.</p>
+ <p>На холде <b>${num(r.pendingAmount||0)}</b> мон. ${r.ends?'Закрытие периода '+date(r.ends,true)+'. ':''}${admin||s.portable?'':'Предварительно '+num(r.estimate||0)+' мон. Сумма может измениться до сверки.'}</p>
  ${!admin&&!s.portable?`<div class="refActions"><button data-a="refreshref">Обновить</button><button class="primary" data-a="commission" ${r.available?'':'disabled'}>Забрать ${num(r.available)}</button></div>`:''}
- ${admin?`<div class="refFund"><h3>${s.portable?'Модель на 100 игроков':'Расчёт от '+date(r.closed,true)}</h3>
- <dl>${[['Прибыль до наград',r.profit],['Бюджет',r.cap],['Выдано и в резерве',r.committed],['Свободно',r.remaining]].map(([t,v])=>`<div><dt>${t}</dt><dd>${num(v)}</dd></div>`).join('')}</dl>
- <progress max="${Math.max(1,r.cap)}" value="${Math.min(r.committed,r.cap)}" aria-label="Использовано бюджета"></progress>
- ${r.committed>r.cap?`<p>Прежние обязательства выше бюджета на ${num(r.committed-r.cap)} мон. Новые начисления приостановлены.</p>`:''}
- ${r.pending?'<p>Новые параметры бюджета вступят в силу при следующем расчёте.</p>':''}
+ ${admin?`<div class="refFund"><h3>${s.portable?'Пример закрытия · 100 игроков':'Оценка на '+date(r.closed,true)}</h3>
+ <dl>${[['Прибыль до наград',r.profit],['Бюджет',r.cap],['Распределение',r.estimated??r.committed],['Свободно',r.remaining]].map(([t,v])=>`<div><dt>${t}</dt><dd>${num(v)}</dd></div>`).join('')}</dl>
+ <progress max="${Math.max(1,r.cap)}" value="${Math.min(r.estimated??r.committed,r.cap)}" aria-label="Использовано бюджета"></progress>
+ ${r.history?.length?`<h3>Закрытые периоды</h3><div class="reportWrap"><table class="report"><thead><tr><th>Дата UTC</th><th>До наград</th><th>Лимит</th><th>Награды</th><th>Осталось</th></tr></thead><tbody>${r.history.map(h=>`<tr><th>${new Date(h.ends*86400000).toISOString().slice(0,10)}</th><td>${num(h.profit/300)}</td><td>${num(h.cap)}</td><td>${num(h.allocated)}</td><td>${num(h.profit/300-h.allocated)}</td></tr>`).join('')}</tbody></table></div>`:''}
+ ${r.pending?'<p>Показан предыдущий срез. Предварительные суммы обновятся на следующей сверке по UTC.</p>':''}
  ${s.portable?'<p>В примере 60 игроков потеряли по 2 000, остальные вместе выиграли 30 000. Из 90 000 вычитаем указанные ниже расходы. На странице «Друзья» видна часть этой группы. Демо не меняет кошелёк.</p>':''}</div>`:''}</article>`
+}
+function fundPreview(pct,expenses,gross,num){
+ if(![pct,expenses,gross].every(Number.isSafeInteger)||pct<0||pct>100||expenses<0)return 'Проверьте значения'
+ const cap=refCap(units(gross-expenses),pct)
+ return 'Фонд до '+num(cap)+' мон. · площадке от '+num(gross-expenses-cap)+' мон.'
 }
 function referralAdmin(s,num){
  const p=s.rules.refPolicy
  const r=s.portable?refSample(p,s.now,true):s.admin.refReport
  return `<div class="refPanel">${refMetrics(s,r,p,num,true)}
  <form class="box tuning" data-form="refpolicy"><h2>Правила начислений</h2>
- <p>Доля определяет максимум за одного друга. Общий бюджет зависит от прибыли всех приглашённых с тестовыми взносами за вычетом расходов. Если бюджета мало, награды уменьшаются пропорционально.</p>
+ <p>После закрытия периода делим фонд пропорционально долям. При лимите 25% от чистой прибыли фонд не превысит 20% суммы до наград. На отрицательном результате фонд равен нулю.</p>
  <div class="fields">${refFields.map(([key,label,min,max])=>`<label>${label}<input required type="number" inputmode="numeric" name="${key}" min="${min}" max="${max}" step="1" value="${p[key]}"></label>`).join('')}</div>
- <p>Задайте общую сумму расходов за весь срок. Выданные и зарезервированные награды учитываются отдельно. Лимит за 24 часа ограничивает число наград, которые можно забрать.</p>
- <p>${s.portable?'Сохранение пересчитает пример в этом браузере.':'Правила расчёта применяются к неподтверждённым наградам со следующего дня по UTC. Задержка и лимит выдачи меняются сразу.'}</p>
- <button class="primary">Сохранить правила</button></form></div>`
+ <div class="fundPreview"><label>Результат до расходов, мон.<input type="number" step="1" min="-1000000000" max="1000000000" value="100000" id="fundExample"></label><output id="fundPreview">${fundPreview(p.budgetPct,p.expenses,100000,num)}</output></div>
+ <p>Расходы задаются на один период и повторяются до изменения. Включите комиссии и прочие затраты. Лимит учитывает все профили с тестовым взносом, включая пришедших без кода. Изменения действуют с открытого периода и не затрагивают закрытые. До его завершения выдачи нет.</p>
+ <p>${s.portable?'Сохранение пересчитает пример в этом браузере.':'Срок отсчитывается от начала текущего периода. Нельзя перенести закрытие в прошлое. Задержка и лимит выдачи меняются сразу.'}</p>
+ <div class="row"><button class="primary">Сохранить правила</button><button type="button" data-a="refreset">Стандартные значения</button><button type="reset">Отменить правки</button></div></form></div>`
 }
 function referralView(s,{cost,esc,icon,num}){
  const demo=s.portable,p=s.rules.refPolicy
@@ -283,18 +296,18 @@ function referralView(s,{cost,esc,icon,num}){
  <div class="crewHero">
  <div class="horizon"></div>${dropScene()}
  <div class="brief"><small>AIR GRADE &nbsp; / &nbsp; ЭКИПАЖ</small><h1>Пригласи друзей</h1>
- <p><b>До ${p.sharePct}%</b> от чистой потери друга. Холд — ${p.holdDays} дн. Общий бюджет — ${p.budgetPct}% прибыли группы.</p>
+ <p><b>До ${p.sharePct}%</b> от чистой потери друга. Холд — ${p.holdDays} дн. Сверка каждые ${p.periodDays} дн. Лимит — ${p.budgetPct}% чистой прибыли площадки.</p>
  ${code?`<div class="share"><input aria-label="Ссылка на приглашение" readonly value="${esc(link)}" id="crewUrl"><button class="primary" data-a="copyinvite">Копировать</button></div>`:`<a class="signCrew" href="/account${inviteCode()?'?ref='+inviteCode():''}">Войти и получить ссылку ↗</a>`}
  <small>${demo?'Демо-ссылка открывает пример. Привязка и начисления работают на сервере.':code?'Ваш код · '+code:'Сначала войдите через Steam, Telegram или Google.'}</small></div></div>
  ${code?refMetrics(s,r,p,num):''}
  ${!demo&&r.joined?'<p class="joined">Код приглашения уже принят.</p>':!demo&&r.code&&r.eligible?`<form data-form="invite" class="enterCode"><label>Вас пригласили?<input placeholder="Код друга" name="code" value="${esc(inviteCode()||localStorage.pendingInvite||'')}" required minlength="16" maxlength="16" autocomplete="off"></label><button>Принять приглашение</button></form>`:''}
  <div class="crewGrid"><article><h2>Как это работает</h2>
  <ol><li><b>Отправьте ссылку</b>Друг входит в новый профиль и подтверждает код до первой операции. У каждого игрока один пригласивший.</li>
- <li><b>Дождитесь проверки</b>Минимум раундов — ${p.minRounds}. На счёте должно остаться меньше одной монеты, без предметов и открытого рейса. Новая операция с монетами или предметами запускает холд заново.</li>
- <li><b>Заберите награду</b>Расчёт раз в сутки по UTC после холда в ${p.holdDays} дн. и задержки статистики в ${p.delayHours} ч. За 24 часа можно забрать до ${p.dailyLimit} начислений.</li></ol>
+ <li><b>Дождитесь проверки</b>Минимум раундов — ${p.minRounds}. На счёте должно остаться меньше одной монеты, без предметов и открытого рейса. Каждая операция до закрытия запускает холд заново.</li>
+ <li><b>Заберите награду</b>Доля фиксируется при закрытии периода по UTC. Выдача возможна после холда в ${p.holdDays} дн. и задержки ${p.delayHours} ч от последней операции этого периода. За 24 часа можно забрать до ${p.dailyLimit} начислений.</li></ol>
  <aside class="crewInfo"><b>Как делится бюджет</b><p>До ${p.sharePct}% от новой чистой потери за всё время. Из взносов вычитаем выводы и остаток. Бонусы и подарки не увеличивают потерю.</p>
- <p>Общий лимит — ${p.budgetPct}% положительной прибыли группы после расходов. Из него вычитаем уже выданное и резерв. Остаток делим пропорционально. При нулевом бюджете повторим проверку на следующий день.</p></aside>
- <aside class="crewInfo"><b>Если друг вернулся</b><p>До подтверждения результат пересчитывается. Подтверждённое остаётся у вас. Следующая награда возможна только за потерю сверх уже учтённой, даже если бюджет уменьшил выплату.</p></aside></article>
+ <p>Фонд не превышает ${p.budgetPct}% прибыли площадки после расходов и самих наград. Делим его пропорционально долям. При убытке начислений за период нет.</p></aside>
+ <aside class="crewInfo"><b>Если друг вернулся</b><p>До закрытия периода результат пересчитывается. Подтверждённое остаётся у вас. Следующая награда возможна только за потерю сверх уже учтённой, даже если бюджет уменьшил выплату.</p></aside></article>
  <article class="crewCalc"><h2>Пример расчёта</h2>
  <section class="crewCases" aria-label="Шаги примера">${crewExamples.map(([label],i)=>'<button data-a="crewcase-'+i+'" aria-pressed="false">'+label+'</button>').join('')}</section>
  <p id="crewNote" aria-live="polite">Измените суммы или выберите шаг примера. Минимум раундов уже сыгран.</p>
@@ -467,14 +480,13 @@ function portfolioStudy(c,policy){
  }
  function operation(person,day,loss,balance,rounds,withdrawal,funded){
   cash[day]+=withdrawal
-  if(!person.ref)return
   if(funded)person.funded=true
-  if(!person.funded)return
   lossChanges[day]+=loss-(person.booked||0)
   person.booked=loss
+  if(!person.ref||!person.funded)return
   if(person.pending){person.pending.until=day;person.pending=null}
   if(balance<300&&rounds>=p.minRounds&&loss>0){
-   const event={guest:person.number,rounds,loss,hours:wait*24,due:day+wait,until:Infinity,base:0}
+   const event={day,guest:person.number,rounds,loss,hours:wait*24,due:day+wait,until:Infinity,base:0}
    candidates.push(event);person.pending=event
   }
  }
@@ -492,37 +504,33 @@ function portfolioStudy(c,policy){
   opened=balance
  }
  function finish(){
-  const due=candidates.filter(r=>r.due<r.until).sort((a,b)=>a.due-b.due||a.guest-b.guest)
+  const due=[]
+  let opening=0,openingCost=0
   const bases=new Map(),queue=new Uint32Array(hosts)
-  let earned=0,committed=0,group=0,drawn=0,scheduled=0,eligible=[],saved=0,paid=0
+  let earned=0,committed=0,group=0,drawn=0,scheduled=0,saved=0,paid=0
   let approvals=0,previous=0,operating=0,fees=0
   const to=end+wait
   for(let day=1;day<=to;day++){
    if(day<=end){
     group+=lossChanges[day];drawn+=cash[day]
    }
-   while(scheduled<due.length&&due[scheduled].due===day){
-    const r=due[scheduled++]
-    r.base=bases.get(r.guest)||0
-    if(r.loss>r.base)eligible.push(r)
-   }
-   if(eligible.length){
-    eligible=eligible.filter(e=>day<e.until)
-    const costs=extra+Math.round(fixed*Math.min(day,end)/30)+Math.round(drawn*c.fee/100)
-    const plan=refPlan(p,group-costs,committed,eligible)
-    if(plan.allocated){
-     for(const a of plan.awards){
-      bases.set(a.guest,a.loss)
-      if(a.amount){
-       const host=a.guest%hosts
-       earned+=a.amount;approvals++
-       if(queue[host]++<p.dailyLimit)paid+=a.amount
-       else backlog.push([host,a.amount])
-      }
-     }
-     committed+=plan.allocated
-     eligible=[]
+   if(day<=end&&(day%p.periodDays===0||day===end)){
+    const eligible=candidates.filter(r=>r.day<=day&&r.until>day)
+    for(const r of eligible)r.base=bases.get(r.guest)||0
+    const costs=Math.round(fixed*day/30)+Math.round(drawn*c.fee/100)
+    const plan=refPlan(p,group-opening-(costs-openingCost)-extra,0,eligible)
+    opening=group;openingCost=costs
+    for(const a of plan.awards){
+     bases.set(a.guest,a.loss)
+     if(a.amount)due.push({...a,due:Math.max(day,a.due)})
     }
+    due.sort((a,b)=>a.due-b.due||a.guest-b.guest)
+   }
+   while(scheduled<due.length&&due[scheduled].due===day){
+    const a=due[scheduled++],host=a.guest%hosts
+    committed+=a.amount;earned+=a.amount;approvals++
+    if(queue[host]++<p.dailyLimit)paid+=a.amount
+    else backlog.push([host,a.amount])
    }
    if(day<=end&&day%30===0){
     const i=day/30-1,m=months[i]
@@ -531,7 +539,7 @@ function portfolioStudy(c,policy){
     // Terminal cashouts are included in final settlement only.
     const charge=Math.round((drawn-(day===end?totals.balance:0))*c.fee/100)-fees
     fees+=charge
-    const result=coins(totals[i]-charge-fixed-(i?0:extra))-awards
+    const result=coins(totals[i]-charge-fixed-extra*(Math.ceil(day/p.periodDays)-Math.ceil((day-30)/p.periodDays)))-awards
     operating+=result
     m.net=(m.net||0)+result
     m.total=(m.total||0)+operating
@@ -546,11 +554,11 @@ function portfolioStudy(c,policy){
      paid+=amount;return false
     })
    }
-   if(day>=end&&scheduled===due.length&&!eligible.length)break
+   if(day>=end&&scheduled===due.length)break
   }
   if(fees!==Math.round(totals.outgoing*c.fee/100))throw Error('Расходы на вывод не совпадают')
   if(drawn!==totals.outgoing+totals.balance||earned!==committed)throw Error('Ошибка сверки выплат')
-  const charges=Math.round(drawn*c.fee/100),expenses=fixed*c.months+extra
+  const charges=Math.round(drawn*c.fee/100),expenses=fixed*c.months+extra*Math.ceil(end/p.periodDays)
   const before=coins(totals.incoming-drawn-charges-expenses),result=before-committed
   if(Math.abs(operating+saved+coins(fees-charges)-before)>.0001)throw Error('Ошибка сверки месяцев')
   const metrics={incoming:coins(totals.incoming),withdrawn:coins(totals.outgoing),balance:coins(totals.balance),
@@ -574,7 +582,7 @@ function portfolioStudy(c,policy){
 }
 
 // Generated by node study-portfolio.mjs --snapshot
-const forecastSample={"settings":{"rate":94,"cap":80,"cashback":2,"radar":93,"rates":[0,25,50,75,95,122,180,355],"weights":[1,1,1,1],"daily":1,"extraDaily":1,"extraChance":20,"bonusVersion":2,"refPolicy":{"holdDays":30,"budgetPct":25,"sharePct":50,"delayHours":24,"minRounds":10,"dailyLimit":10,"expenses":0}},"scenario":{"users":100,"days":10,"rounds":10,"stake":100,"deposit":2500,"gift":0,"topup":1000,"limit":2,"keep":2500,"claim":100,"fee":5,"cost":30000,"upgrade":50,"air":25,"multiple":2,"step":7,"invited":100,"orbitPct":0,"newcomers":100,"months":6,"retention":80,"runs":10000,"seed":4217,"mixed":0,"full":0,"refill":0},"portfolio":{"means":{"incoming":448614.9,"withdrawn":176501.785,"balance":39323.4243,"payout":215825.2093,"fees":10791.260465,"expenses":180000,"bonus":24629.1935,"volume":3667743.47,"before":41998.430235,"approved":15011.7682,"paid":15011.7682,"reserve":0,"later":36.15,"partners":15047.9182,"approvals":36.2538,"operating":28952.83325,"result":26950.512035,"winners":17.5843,"players":100},"series":[{"incoming":262191.6,"outgoing":55323.8043,"bonus":14937.44,"volume":999966.73,"played":100,"balance":151713.5423,"net":22388.063185,"total":22388.063185,"awards":0,"losses":0.0294},{"incoming":45636.1,"outgoing":42845.4165,"bonus":2882.5708,"volume":796181.54,"played":80.0704,"balance":101503.6413,"net":20858.313675,"total":43246.37686,"awards":0,"losses":0.0257},{"incoming":45966.3,"outgoing":27600.9719,"bonus":2306.2195,"volume":634467.64,"played":64.0525,"balance":77637.0552,"net":3670.297505,"total":46916.674365,"awards":7181.5681,"losses":0.3625},{"incoming":38636.9,"outgoing":20971.9772,"bonus":1844.8206,"volume":506913.4,"played":51.2414,"balance":61500.5928,"net":-3058.51026,"total":43858.164105,"awards":5811.2966,"losses":0.6261},{"incoming":31211.1,"outgoing":16548.2496,"bonus":1475.8847,"volume":405456.63,"played":40.9928,"balance":49137.3868,"net":-5461.73158,"total":38396.432525,"awards":1660.3755,"losses":0.753},{"incoming":24972.9,"outgoing":13211.3655,"bonus":1182.2579,"volume":324757.53,"played":32.8388,"balance":39323.4243,"net":-9443.599275,"total":28952.83325,"awards":358.528,"losses":0.9027}],"ranges":{"result":{"p05":-8288.05,"median":26981.95,"p95":61922.95,"loss":10.15,"zero":0},"operating":{"p05":-6337.2,"median":28978.7,"p95":64202.3,"loss":8.67,"zero":0},"before":{"p05":-778.6,"median":41814,"p95":84969.7,"loss":5.31,"zero":0},"partners":{"p05":6741,"median":14870,"p95":23889,"loss":0,"zero":0.04},"payout":{"p05":196388,"median":215711,"p95":236038,"loss":0,"zero":0},"withdrawn":{"p05":157384,"median":176269,"p95":196163,"loss":0,"zero":0}},"hosts":10,"wait":30,"p":{"holdDays":30,"budgetPct":25,"sharePct":50,"delayHours":24,"minRounds":10,"dailyLimit":10,"expenses":0}},"stable":{"means":{"incoming":618474.1,"withdrawn":114093.1053,"balance":119758.7871,"payout":233851.8924,"fees":11692.59462,"expenses":180000,"bonus":32938.457,"volume":5951931.71,"before":192929.61298,"approved":0,"paid":0,"reserve":0,"later":48231.912,"partners":48231.912,"approvals":90.9424,"operating":198917.552335,"result":144697.70098,"winners":9.0261,"players":100},"series":[{"incoming":262191.6,"outgoing":55323.8043,"bonus":14937.44,"volume":999966.73,"played":100,"balance":151713.5423,"net":22388.063185,"total":22388.063185,"awards":0,"losses":0.0294},{"incoming":56972.5,"outgoing":15732.0327,"bonus":3600.2889,"volume":994318.41,"played":100,"balance":126800.6673,"net":35366.740665,"total":57754.80385,"awards":0,"losses":0.0018},{"incoming":71759.8,"outgoing":11425.1825,"bonus":3600.5646,"volume":990529.27,"played":100,"balance":121240.8342,"net":35323.191475,"total":93077.995325,"awards":0,"losses":0.0012},{"incoming":75340.5,"outgoing":10657.2869,"bonus":3599.9923,"volume":989266.44,"played":100,"balance":120031.9226,"net":35359.260355,"total":128437.25568,"awards":0,"losses":0.0015},{"incoming":76111.1,"outgoing":10501.6268,"bonus":3600.0544,"volume":988955.76,"played":100,"balance":119891.9876,"net":35224.32686,"total":163661.58254,"awards":0,"losses":0.0016},{"incoming":76098.6,"outgoing":10453.1721,"bonus":3600.1168,"volume":988895.1,"played":100,"balance":119758.7871,"net":35255.969795,"total":198917.552335,"awards":0,"losses":0.0016}],"ranges":{"result":{"p05":108889.1,"median":144788.2,"p95":180193.6,"loss":0,"zero":0},"operating":{"p05":151381.45,"median":199007.05,"p95":246011.15,"loss":0,"zero":0},"before":{"p05":145185.1,"median":193050.2,"p95":240257.6,"loss":0,"zero":0},"partners":{"p05":36296,"median":48262,"p95":60064,"loss":0,"zero":0},"payout":{"p05":212408,"median":233721,"p95":255940,"loss":0,"zero":0},"withdrawn":{"p05":97202,"median":113884,"p95":131636,"loss":0,"zero":0}},"hosts":10,"wait":30,"p":{"holdDays":30,"budgetPct":25,"sharePct":50,"delayHours":24,"minRounds":10,"dailyLimit":10,"expenses":0}}}
+const forecastSample={"settings":{"rate":94,"cap":80,"cashback":2,"radar":93,"rates":[0,25,50,75,95,122,180,355],"weights":[1,1,1,1],"daily":1,"extraDaily":1,"extraChance":20,"bonusVersion":2,"refPolicy":{"periodDays":180,"holdDays":30,"budgetPct":25,"sharePct":50,"delayHours":24,"minRounds":10,"dailyLimit":10,"expenses":0}},"scenario":{"users":100,"days":10,"rounds":10,"stake":100,"deposit":2500,"gift":0,"topup":1000,"limit":2,"keep":2500,"claim":100,"fee":5,"cost":30000,"upgrade":50,"air":25,"multiple":2,"step":7,"invited":100,"orbitPct":0,"newcomers":100,"months":6,"retention":80,"runs":10000,"seed":4217,"mixed":0,"full":0,"refill":0},"portfolio":{"means":{"incoming":448614.9,"withdrawn":176501.785,"balance":39323.4243,"payout":215825.2093,"fees":10791.260465,"expenses":180000,"bonus":24629.1935,"volume":3667743.47,"before":41998.430235,"approved":3079.794,"paid":3079.794,"reserve":0,"later":5426.1041,"partners":8505.8981,"approvals":77.8487,"operating":40884.80745,"result":33492.532135,"winners":17.5843,"players":100},"series":[{"incoming":262191.6,"outgoing":55323.8043,"bonus":14937.44,"volume":999966.73,"played":100,"balance":151713.5423,"net":22388.063185,"total":22388.063185,"awards":0,"losses":0.0294},{"incoming":45636.1,"outgoing":42845.4165,"bonus":2882.5708,"volume":796181.54,"played":80.0704,"balance":101503.6413,"net":20858.313675,"total":43246.37686,"awards":0,"losses":0.0257},{"incoming":45966.3,"outgoing":27600.9719,"bonus":2306.2195,"volume":634467.64,"played":64.0525,"balance":77637.0552,"net":10851.865605,"total":54098.242465,"awards":0,"losses":0.1383},{"incoming":38636.9,"outgoing":20971.9772,"bonus":1844.8206,"volume":506913.4,"played":51.2414,"balance":61500.5928,"net":2752.78634,"total":56851.028805,"awards":0,"losses":0.3859},{"incoming":31211.1,"outgoing":16548.2496,"bonus":1475.8847,"volume":405456.63,"played":40.9928,"balance":49137.3868,"net":-3801.35608,"total":53049.672725,"awards":0,"losses":0.6838},{"incoming":24972.9,"outgoing":13211.3655,"bonus":1182.2579,"volume":324757.53,"played":32.8388,"balance":39323.4243,"net":-12164.865275,"total":40884.80745,"awards":3079.794,"losses":0.9548}],"ranges":{"result":{"p05":-778.6,"median":33452,"p95":67976.7,"loss":5.31,"zero":0},"operating":{"p05":1093.9,"median":40624.5,"p95":81322.85,"loss":4.58,"zero":0},"before":{"p05":-778.6,"median":41814,"p95":84969.7,"loss":5.31,"zero":0},"partners":{"p05":0,"median":8362,"p95":16993,"loss":0,"zero":5.31},"payout":{"p05":196388,"median":215711,"p95":236038,"loss":0,"zero":0},"withdrawn":{"p05":157384,"median":176269,"p95":196163,"loss":0,"zero":0}},"hosts":10,"wait":30,"p":{"periodDays":180,"holdDays":30,"budgetPct":25,"sharePct":50,"delayHours":24,"minRounds":10,"dailyLimit":10,"expenses":0}},"stable":{"means":{"incoming":618474.1,"withdrawn":114093.1053,"balance":119758.7871,"payout":233851.8924,"fees":11692.59462,"expenses":180000,"bonus":32938.457,"volume":5951931.71,"before":192929.61298,"approved":0,"paid":0,"reserve":0,"later":38585.425,"partners":38585.425,"approvals":90.9357,"operating":198917.552335,"result":154344.18798,"winners":9.0261,"players":100},"series":[{"incoming":262191.6,"outgoing":55323.8043,"bonus":14937.44,"volume":999966.73,"played":100,"balance":151713.5423,"net":22388.063185,"total":22388.063185,"awards":0,"losses":0.0294},{"incoming":56972.5,"outgoing":15732.0327,"bonus":3600.2889,"volume":994318.41,"played":100,"balance":126800.6673,"net":35366.740665,"total":57754.80385,"awards":0,"losses":0.0018},{"incoming":71759.8,"outgoing":11425.1825,"bonus":3600.5646,"volume":990529.27,"played":100,"balance":121240.8342,"net":35323.191475,"total":93077.995325,"awards":0,"losses":0.0012},{"incoming":75340.5,"outgoing":10657.2869,"bonus":3599.9923,"volume":989266.44,"played":100,"balance":120031.9226,"net":35359.260355,"total":128437.25568,"awards":0,"losses":0.0015},{"incoming":76111.1,"outgoing":10501.6268,"bonus":3600.0544,"volume":988955.76,"played":100,"balance":119891.9876,"net":35224.32686,"total":163661.58254,"awards":0,"losses":0.0016},{"incoming":76098.6,"outgoing":10453.1721,"bonus":3600.1168,"volume":988895.1,"played":100,"balance":119758.7871,"net":35255.969795,"total":198917.552335,"awards":0,"losses":0.0016}],"ranges":{"result":{"p05":116148.1,"median":154440.7,"p95":192206.6,"loss":0,"zero":0},"operating":{"p05":151381.45,"median":199007.05,"p95":246011.15,"loss":0,"zero":0},"before":{"p05":145185.1,"median":193050.2,"p95":240257.6,"loss":0,"zero":0},"partners":{"p05":29037,"median":38610,"p95":48051,"loss":0,"zero":0},"payout":{"p05":212408,"median":233721,"p95":255940,"loss":0,"zero":0},"withdrawn":{"p05":97202,"median":113884,"p95":131636,"loss":0,"zero":0}},"hosts":10,"wait":30,"p":{"periodDays":180,"holdDays":30,"budgetPct":25,"sharePct":50,"delayHours":24,"minRounds":10,"dailyLimit":10,"expenses":0}}}
 
 
 const matchPreset=(now,ref)=>Object.keys(ref).every(key=>typeof ref[key]==='object'?now?.[key]&&matchPreset(now[key],ref[key]):now?.[key]===ref[key])
@@ -608,7 +616,7 @@ function portfolioTable(data,c){
  const {means:m,ranges:r,series,p,hosts,wait}=data
  const rows=[['Взносы',m.incoming],['Выводы за срок',-m.withdrawn],['Остаток к выводу',-m.balance],['Комиссии',-m.fees],['Расходы',-m.expenses],['До наград',m.before],['Реферерам',-m.partners],['Чистый итог',m.result]]
  const firstLoss=series.findIndex(v=>v.net<0)
- const fraction=m.before>0?pctView(m.partners/m.before*100):'—'
+ const fraction=m.result>0?pctView(m.partners/m.result*100):'—'
  const metrics=[
  ['Итог площадки',signedView(m.result),'Убыток в '+pctView(r.result.loss)+' прогонов'],
  ['Выводы игроков',roundView(m.payout),'Включая остаток '+roundView(m.balance)],
@@ -629,13 +637,13 @@ function portfolioTable(data,c){
  <tbody>${series.map((m,i)=>`<tr><th>${i+1}</th>${dataCols.map(([k])=>`<td>${k==='net'||k==='total'?signedView(m[k]):roundView(m[k])}</td>`).join('')}<td>${pctView(m.losses*100)}</td></tr>`).join('')}</tbody></table></div>
  <p>К концу срока у площадки ${roundView(m.operating)} после резерва. При полном закрытии игроки выводят ещё ${roundView(m.balance)}. Остатки уже вычтены из прибыли. Дополнительно учитываем комиссию за их вывод и поздние награды.</p></div>
  <div class="bookSection"><h3>Реферальные выплаты</h3>
- <div class="bookStrip">${[['Выдано',m.paid],['В резерве',m.reserve],['После холда',m.later],['Доля прибыли',fraction]].map(([k,v])=>`<div>${k}<b>${typeof v==='string'?v:roundView(v)}</b></div>`).join('')}</div>
- <p>Холд ${p.holdDays} дн. · бюджет ${p.budgetPct}% · ставка до ${p.sharePct}% · минимум ${p.minRounds} раундов. Лимит пересчитывается ежедневно. Подтверждённое сохраняется, даже если прибыль позже снизилась. Поэтому доля от итоговой прибыли может превысить ${p.budgetPct}%.</p>
+ <div class="bookStrip">${[['Выдано',m.paid],['В резерве',m.reserve],['После холда',m.later],['К чистому итогу',fraction]].map(([k,v])=>`<div>${k}<b>${typeof v==='string'?v:roundView(v)}</b></div>`).join('')}</div>
+ <p>Холд ${p.holdDays} дн. · бюджет ${p.budgetPct}% · ставка до ${p.sharePct}% · минимум ${p.minRounds} раундов. Сверка каждые ${p.periodDays} дн. Фонд ограничен долей чистого итога каждого периода. В конце прогноза условно закрываем последний неполный период. Соотношение средних по всем прогонам может отличаться из-за убыточных периодов.</p>
  <p>${hosts} приглашающих забирают до ${p.dailyLimit} наград в сутки каждый. После финального вывода отслеживаем ещё ${wait} дн. без новых игр и затрат. Награды за пределами срока включены в итог.</p></div>
  <div class="bookSection"><h3>Разброс результатов</h3>
  <div class="bookScroll"><table><thead><tr><th>За весь срок</th><th>Нижние 5%</th><th>Медиана</th><th>Верхние 5%</th><th>Среднее</th></tr></thead>
  <tbody>${[['result','Прибыль'],['payout','Игрокам'],['partners','Реферерам']].map(([key,title])=>`<tr><th>${title}</th>${[r[key].p05,r[key].median,r[key].p95,m[key]].map(v=>'<td>'+roundView(v)+'</td>').join('')}</tr>`).join('')}</tbody></table></div>
- <p>Среднее по прогонам. Суммы округлены до монеты. Доля убыточных прогонов до наград — ${pctView(r.before.loss)}, после — ${pctView(r.result.loss)}. Расходы составляют ${roundView(c.cost)} в месяц плюс ${roundView(p.expenses)} из настроек рефералов за весь срок. Не указывайте один расход дважды.</p></div>
+ <p>Среднее по прогонам. Суммы округлены до монеты. Доля убыточных прогонов до наград — ${pctView(r.before.loss)}, после — ${pctView(r.result.loss)}. Расходы составляют ${roundView(c.cost)} в месяц плюс ${roundView(p.expenses)} из настроек рефералов за период. Не указывайте один расход дважды.</p></div>
  </section>`
 }
 function statementCsv(data,c){
@@ -849,7 +857,7 @@ async function monteCarlo(s,c=baseline,progress){
      }
      const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0
      wallet-=cash;taken+=cash
-     if(claim||count!==beforeCount||added!==beforeAdded||cash||(!day&&initial)){
+     if(claim||count!==beforeCount||added!==beforeAdded||cash||(!day&&(initial||month*30===p.start&&c.gift))){
       book.operation(p,month*30+day+1,-p.delta+initial+added*top+carried-taken-wallet,wallet,p.games+count,cash,!!initial||!!added)
      }
      if(p.ref&&(claim||count!==beforeCount||added!==beforeAdded||cash)){
@@ -932,6 +940,279 @@ function journalSummary(days,now,archive,events){
   })
  }
  return rows
+}
+
+
+
+
+
+
+const growthKeys=['users','retention','runs','seed','days','rounds','stake','deposit','gift','topup','limit','keep','claim','fee','cost','invited','newcomers','upgrade','air','multiple','step','orbitPct']
+const growthFields=[
+ ['maximum','Проверить до, чел./мес.',45,1,200],['pricePerUser','Цена привлечения, мон.',0,0,1000000],
+ ['targetPct','Цель без убыточных месяцев, %',95,1,100],
+ ...growthKeys.map(k=>scenarioFields.find(f=>f[0]===k)),
+ ['passive','Только бонусы, %',10,0,100],['casual','Половина раундов, %',30,0,100],['heavy','Двойной темп, %',15,0,100]
+]
+const growthDefaults={...Object.fromEntries(growthFields.map(([k,,v])=>[k,v])),mixed:0,first:1,runs:10000}
+function growthSettings(s){
+ const {rate,cap,cashback,radar,daily,extraDaily,extraChance,rates,weights,refPolicy}=s
+ return {rate,cap,cashback,radar,daily,extraDaily,extraChance,rates,weights,refPolicy}
+}
+function growthRandom(seed){
+ let x=seed|0
+ return ()=>{
+  x=x+0x6D2B79F5|0
+  let t=Math.imul(x^x>>>15,1|x)
+  t=t+Math.imul(t^t>>>7,61|t)^t
+  return ((t^t>>>14)>>>0)/4294967296
+ }
+}
+// One closed referral period. Add nested cohorts to the same starting sample,
+// so the row for +N shares all existing participants with the row for +(N-1).
+async function growthStudy(s,c,progress){
+ for(const [k,l,,lo,hi] of growthFields){
+  if(!Number.isInteger(c[k])||c[k]<lo||c[k]>hi)throw Error('Проверьте поле «'+l+'»')
+ }
+ if(![0,1].includes(c.mixed)||![0,1].includes(c.first)||c.upgrade+c.air>100||c.mixed&&c.passive+c.casual+c.heavy>100)throw Error('Проверьте состав и доли режимов')
+ const p=s.refPolicy,months=Math.ceil(p.periodDays/30),R=c.runs
+ const first=Math.min(c.first,months-1),lastDays=p.periodDays-30*(months-1)
+ const workload=(c.users*months+c.maximum*months*(months+1)/2)*R
+ if(workload*Math.max(30,c.rounds*c.days)>2600000000||workload>40000000)throw Error('Слишком много раундов. Уменьшите число прогонов или верхнюю границу.')
+ const stake=c.stake,bet=units(stake),q=quote(stake,stake*c.multiple,s)
+ if(c.upgrade&&!q.valid)throw Error('Измените цену цели или лимит апгрейда')
+ const win=units(stake*c.multiple),loss=units(refund(stake,s.cashback))
+ const pay=presets.flatMap(a=>distribution(a,stake,s.radar).outcomes.map(x=>units(x.payout)))
+ const orbit=distribution(['orbit',0],stake,s.radar).outcomes.map(o=>units(o.payout))
+ const rows=Array.from({length:c.maximum+1},(_,n)=>({n,all:0,end:0,profit:0,fee:0,surplus:0,withdraw:0,active:0,net:Array(months).fill(0),win:Array(months).fill(0),out:[]}))
+ const gross=new Float64Array(months),cash=new Float64Array(months),active=new Float64Array(months)
+ const flightChances=s.rates.map((_,j)=>sum(s.weights.slice(Math.max(0,j-4)))/sum(s.weights))
+ const keep=units(c.keep),top=units(c.topup)
+ let demands=0
+ function player(index,joined){
+  let wallet=0,rounds=0,plan=c.rounds,layout=null,delta=0,short=false,funded=false,invited=false,protectedStart=true
+  for(let m=joined;m<months;m++){
+   const id=(c.seed+Math.imul(index,0x9E3779B1)+Math.imul(m,0x243f6a89))|0
+   if(m>joined&&growthRandom(id^0x5ca7a9bf)()*100>=c.retention){cash[m]+=wallet;break}
+   const behaviour=growthRandom(id),spin=growthRandom(id^0x547fe8a1),rewards=growthRandom(id^0x171babc3)
+   const layoutRoll=growthRandom(id^0x210b7c15),kind=behaviour()*100
+   if(m===joined){
+    invited=growthRandom(id^0x293d53a1)()*100<c.invited
+    protectedStart=m>0||growthRandom(id^0x4824c703)()*100<c.newcomers
+    if(c.mixed){
+     short=kind>=c.passive&&kind<c.passive+c.casual
+     const heavy=kind>=100-c.heavy
+     plan=kind<c.passive?0:short?Math.round(c.rounds/2):heavy?c.rounds*2:c.rounds
+     layout=heavy?3:short?0:1
+    }
+   }
+   const step=short?Math.min(c.step,4):c.step,flight=units(cargo(stake,step,s.rates))
+   const initial=m===joined&&plan?units(c.deposit):0,opening=wallet,prev=rounds
+   const days=m===months-1?lastDays:30
+   let added=0,taken=0,left=Math.round(c.days*days/30)
+   wallet+=initial+(m===joined?units(c.gift):0)
+   for(let day=0;day<days;day++){
+    const claim=rewards()*100<c.claim,lucky=rewards()*100<s.extraChance
+    if(claim)wallet+=units(s.daily+(lucky?s.extraDaily:0))
+    const play=behaviour()*(days-day)<left
+    if(play){
+     left--
+     for(let i=0;i<plan;i++){
+      while(wallet<bet&&added<c.limit&&top){added++;wallet+=top}
+      if(wallet<bet)break
+      const mode=spin()*100,r=spin()
+      const v=mode<c.upgrade?(r*q.size<q.threshold?win:loss):mode<c.upgrade+c.air?(r<flightChances[step]?flight:0):c.orbitPct&&layoutRoll()*100<c.orbitPct?orbit[Math.floor(r*12)]:pay[layout===null?Math.floor(r*48):layout*12+Math.floor(r*12)]
+      rounds++
+      wallet+=v-bet+(protectedStart&&rounds<=3?welcomeUnits(rounds,bet,v):0)
+     }
+    }
+    if((claim||play&&plan)&&wallet>keep){taken+=wallet-keep;wallet=keep}
+   }
+   if(initial||added)funded=true
+   active[m]+=Number(rounds>prev)
+   const g=opening+initial+added*top-wallet-taken
+   gross[m]+=g;delta+=g
+   cash[m]+=taken+(m===months-1?wallet:0)
+  }
+  if(invited&&funded&&rounds>=p.minRounds)demands+=refPortion(delta,p.sharePct)
+ }
+ let last=Date.now()
+ for(let run=0;run<R;run++){
+  gross.fill(0);cash.fill(0);active.fill(0);demands=0
+  for(let i=0;i<c.users;i++)player(run*c.users+i,0)
+  for(const row of rows){
+   const n=row.n
+   if(n)for(let m=first;m<months;m++)player(m<10&&n<100?10000000+run*1000+m*100+n:30000000+run*8192+m*256+n,m)
+   let all=true,b=0,totalCash=0
+   for(let m=0;m<months;m++){
+    const monthly=gross[m]-Math.round(cash[m]*c.fee/100)-units(c.cost*(m===months-1?lastDays:30)/30+(m>=first?n*c.pricePerUser:0)+(m===0?p.expenses:0))
+    b+=monthly;totalCash+=cash[m]
+    row.net[m]+=monthly/300;row.win[m]+=Number(monthly>0)
+    if(monthly<=0)all=false
+   }
+   const f=Math.min(demands,refCap(b,p.budgetPct)),result=b/300-f
+   row.all+=Number(all);row.end+=Number(result>0)
+   row.profit+=result;row.fee+=f;row.surplus+=b/300;row.withdraw+=totalCash/300;row.active+=active[months-1]
+   row.out.push(result)
+  }
+  if(progress&&Date.now()-last>60){await progress(run+1,R);last=Date.now()}
+ }
+ for(const row of rows){
+  for(const key of ['profit','fee','surplus','withdraw','active'])row[key]/=R
+  for(const key of ['all','end'])row[key]=row[key]*100/R
+  row.win=row.win.map(v=>v*100/R)
+  row.net=row.net.map(v=>v/R)
+  row.out.sort((a,b)=>a-b)
+  row.p05=row.out[Math.ceil(R*.05)-1]
+  delete row.out
+ }
+ return {rows,first,months}
+}
+
+// Generated by node study-growth.mjs --snapshot
+const growthSample={"settings":{"rate":94,"cap":80,"cashback":2,"radar":93,"daily":1,"extraDaily":1,"extraChance":20,"rates":[0,25,50,75,95,122,180,355],"weights":[1,1,1,1],"refPolicy":{"periodDays":180,"holdDays":30,"budgetPct":25,"sharePct":50,"delayHours":24,"minRounds":10,"dailyLimit":10,"expenses":0}},"params":{"maximum":45,"pricePerUser":0,"targetPct":95,"users":100,"retention":80,"runs":10000,"seed":4217,"days":10,"rounds":10,"stake":100,"deposit":2500,"gift":0,"topup":1000,"limit":2,"keep":2500,"claim":100,"fee":5,"cost":30000,"invited":100,"newcomers":100,"upgrade":50,"air":25,"multiple":2,"step":7,"orbitPct":0,"passive":10,"casual":30,"heavy":15,"mixed":0,"first":1},"model":{"rows":[{"n":0,"all":1.86,"end":94.69,"profit":33492.532135,"fee":8505.8981,"surplus":41998.430235,"withdraw":215825.2093,"active":32.8388,"net":[22388.063185,20858.313675,10851.865605,2752.78634,-3801.35608,-11051.24249],"win":[97.06,97.43,86.17,61.41,31.62,7.07],"p05":-778.6},{"n":1,"all":3.49,"end":97.05,"profit":38793.670145,"fee":9769.168,"surplus":48562.838145,"withdraw":226126.5351,"active":36.1959,"net":[22388.063185,21380.539215,11880.017875,4201.28266,-2053.047025,-9234.017765],"win":[97.06,97.65,87.99,66.92,39.22,11.46],"p05":4628.85},{"n":2,"all":6.36,"end":98.26,"profit":44102.910405,"fee":11064.7112,"surplus":55167.621605,"withdraw":236414.1699,"active":39.5664,"net":[22388.063185,21919.57459,12944.751865,5631.354705,-263.256475,-7452.866265],"win":[97.06,97.84,89.7,71.97,47.99,17.07],"p05":9704.85},{"n":3,"all":10.37,"end":99.05,"profit":49370.38569,"fee":12362.4714,"surplus":61732.85709,"withdraw":246739.3742,"active":42.9254,"net":[22388.063185,22442.486485,13992.255045,7070.09258,1494.455315,-5654.49552],"win":[97.06,98.01,90.96,76.92,55.66,24.21],"p05":14267.05},{"n":4,"all":16.15,"end":99.44,"profit":54605.093425,"fee":13662.0528,"surplus":68267.146225,"withdraw":257065.7655,"active":46.2972,"net":[22388.063185,22959.99278,15038.719135,8457.84392,3262.71955,-3840.192345],"win":[97.06,98.1,92.24,80.91,63.11,32.12],"p05":19043.95},{"n":5,"all":23.02,"end":99.73,"profit":59848.575725,"fee":14967.4631,"surplus":74816.038825,"withdraw":267374.1535,"active":49.6521,"net":[22388.063185,23481.416135,16073.952115,9916.58619,5005.39545,-2049.37425],"win":[97.06,98.3,93.38,84.25,69.37,40.45],"p05":24113},{"n":6,"all":30.71,"end":99.83,"profit":65099.99235,"fee":16277.27,"surplus":81377.26235,"withdraw":277728.893,"active":53.0109,"net":[22388.063185,24013.20209,17134.59959,11349.00723,6777.2864,-284.896145],"win":[97.06,98.47,94.39,87.23,75.66,48.51],"p05":28345},{"n":7,"all":38.4,"end":99.96,"profit":70360.58893,"fee":17590.901,"surplus":87951.48993,"withdraw":288067.5334,"active":56.3805,"net":[22388.063185,24550.919055,18159.7201,12792.51901,8530.507985,1529.760595],"win":[97.06,98.59,95.3,89.75,80.19,56.08],"p05":33287.3},{"n":8,"all":46.39,"end":99.96,"profit":75622.93421,"fee":18906.0444,"surplus":94528.97861,"withdraw":298374.5918,"active":59.7444,"net":[22388.063185,25079.82852,19185.043775,14217.116745,10309.515005,3349.41138],"win":[97.06,98.75,95.96,91.79,84.61,63],"p05":38138.9},{"n":9,"all":53.91,"end":99.97,"profit":80946.023435,"fee":20236.2403,"surplus":101182.263735,"withdraw":308627.9393,"active":63.1082,"net":[22388.063185,25616.93697,20225.680525,15670.3672,12083.153365,5198.06249],"win":[97.06,98.81,96.43,93.28,87.79,69.4],"p05":42608.85},{"n":10,"all":60.59,"end":99.99,"profit":86161.9267,"fee":21539.8853,"surplus":107701.812,"withdraw":318956.56,"active":66.4854,"net":[22388.063185,26132.5145,21244.02306,17121.90807,13840.24529,6975.057895],"win":[97.06,98.86,96.94,94.78,90.44,74.88],"p05":47620.55},{"n":11,"all":66.94,"end":100,"profit":91504.34761,"fee":22875.4693,"surplus":114379.81691,"withdraw":329192.7458,"active":69.859,"net":[22388.063185,26667.98716,22287.698615,18581.6217,15628.677335,8825.768915],"win":[97.06,98.95,97.42,95.9,92.57,79.88],"p05":52426.25},{"n":12,"all":72.77,"end":100,"profit":96845.96183,"fee":24210.872,"surplus":121056.83383,"withdraw":339443.0154,"active":73.2018,"net":[22388.063185,27184.20899,23352.70759,20079.535275,17411.8481,10640.47069],"win":[97.06,99.05,97.83,96.85,94.41,83.94],"p05":57545.3},{"n":13,"all":77.28,"end":100,"profit":102136.732795,"fee":25533.5683,"surplus":127670.301095,"withdraw":349698.8561,"active":76.5417,"net":[22388.063185,27733.72858,24383.341315,21517.12126,19195.805655,12452.2411],"win":[97.06,99.13,98.05,97.56,95.91,87.21],"p05":62328.6},{"n":14,"all":81.05,"end":100,"profit":107480.643525,"fee":26869.5418,"surplus":134350.185325,"withdraw":359957.8235,"active":79.9091,"net":[22388.063185,28266.17639,25423.55606,22963.91059,20982.79741,14325.68169],"win":[97.06,99.27,98.37,98.1,96.88,89.71],"p05":67523.7},{"n":15,"all":84.3,"end":100,"profit":112748.839015,"fee":28186.5911,"surplus":140935.430115,"withdraw":370272.9237,"active":83.2773,"net":[22388.063185,28766.739195,26463.38293,24413.498335,22744.134445,16159.612025],"win":[97.06,99.3,98.58,98.39,97.74,92.21],"p05":72747.85},{"n":16,"all":86.61,"end":100,"profit":118017.769015,"fee":29503.8205,"surplus":147521.589515,"withdraw":380586.2957,"active":86.6542,"net":[22388.063185,29298.959015,27490.235225,25837.56707,24475.58836,18031.17666],"win":[97.06,99.4,98.74,98.68,98.39,93.67],"p05":77760.65},{"n":17,"all":88.91,"end":100,"profit":123345.97913,"fee":30835.8705,"surplus":154181.84963,"withdraw":390848.6194,"active":90.0338,"net":[22388.063185,29819.775485,28527.42995,27279.74492,26266.458815,19900.377275],"win":[97.06,99.4,99.02,99,98.82,95.08],"p05":82328},{"n":18,"all":90.7,"end":100,"profit":128616.60544,"fee":32153.5361,"surplus":160770.14154,"withdraw":401147.8652,"active":93.3858,"net":[22388.063185,30334.91768,29563.62831,28707.9087,28038.93624,21736.687425],"win":[97.06,99.46,99.21,99.18,99.13,96.3],"p05":87008.6},{"n":19,"all":92.14,"end":100,"profit":133868.905635,"fee":33466.6076,"surplus":167335.513235,"withdraw":411438.7493,"active":96.753,"net":[22388.063185,30840.563595,30582.965185,30173.50076,29788.426615,23561.993895],"win":[97.06,99.5,99.32,99.42,99.42,97.28],"p05":91591.9},{"n":20,"all":93.33,"end":100,"profit":139104.15391,"fee":34775.4217,"surplus":173879.57561,"withdraw":421765.4518,"active":100.1247,"net":[22388.063185,31357.652585,31634.240875,31620.16137,31538.26783,25341.189765],"win":[97.06,99.55,99.49,99.57,99.58,97.97],"p05":96874.5},{"n":21,"all":94.05,"end":100,"profit":144337.78189,"fee":36083.8246,"surplus":180421.60649,"withdraw":432084.9462,"active":103.4995,"net":[22388.063185,31878.17201,32673.65808,33054.728475,33288.30878,27138.67596],"win":[97.06,99.57,99.56,99.65,99.65,98.46],"p05":102102.25},{"n":22,"all":94.76,"end":100,"profit":149624.61032,"fee":37405.5344,"surplus":187030.14472,"withdraw":442358.4336,"active":106.8748,"net":[22388.063185,32413.241655,33669.19243,34512.837445,35082.621415,28964.18859],"win":[97.06,99.62,99.61,99.71,99.75,98.9],"p05":107074.75},{"n":23,"all":95.2,"end":100,"profit":154885.323,"fee":38720.7106,"surplus":193606.0336,"withdraw":452649.968,"active":110.2316,"net":[22388.063185,32943.79762,34697.89041,35938.864155,36840.936205,30796.482025],"win":[97.06,99.65,99.68,99.79,99.81,99.13],"p05":111537.7},{"n":24,"all":95.6,"end":100,"profit":160113.29283,"fee":40027.7042,"surplus":200140.99703,"withdraw":462983.4314,"active":113.5966,"net":[22388.063185,33450.126655,35768.05546,37346.879695,38588.48703,32599.385005],"win":[97.06,99.66,99.71,99.89,99.85,99.36],"p05":116280.45},{"n":25,"all":95.9,"end":100,"profit":165334.425195,"fee":41332.9809,"surplus":206667.406095,"withdraw":473332.7561,"active":116.9629,"net":[22388.063185,33972.400715,36787.50233,38774.570705,40348.293905,34396.575255],"win":[97.06,99.7,99.78,99.92,99.87,99.51],"p05":120915.55},{"n":26,"all":96.12,"end":100,"profit":170676.762825,"fee":42668.5754,"surplus":213345.338225,"withdraw":483620.7255,"active":120.3336,"net":[22388.063185,34498.6933,37847.45292,40228.387955,42160.706395,36222.03447],"win":[97.06,99.72,99.78,99.95,99.93,99.63],"p05":126552.35},{"n":27,"all":96.43,"end":100,"profit":175935.144215,"fee":43983.168,"surplus":219918.312215,"withdraw":493947.3217,"active":123.7046,"net":[22388.063185,35015.75094,38905.548755,41656.76176,43920.631245,38031.55633],"win":[97.06,99.79,99.8,99.98,100,99.75],"p05":131376.05},{"n":28,"all":96.56,"end":100,"profit":181177.98312,"fee":45293.8776,"surplus":226471.86072,"withdraw":504268.5136,"active":127.0638,"net":[22388.063185,35534.02711,39920.734015,43113.930555,45700.504795,39814.60106],"win":[97.06,99.81,99.84,100,100,99.81],"p05":136311.7},{"n":29,"all":96.66,"end":100,"profit":186433.29779,"fee":46607.7017,"surplus":233040.99949,"withdraw":514570.2862,"active":130.4228,"net":[22388.063185,36053.510165,40932.98779,44553.183,47479.238265,41634.017085],"win":[97.06,99.84,99.87,100,100,99.85],"p05":141220.6},{"n":30,"all":96.65,"end":100,"profit":191709.736515,"fee":47926.8168,"surplus":239636.553315,"withdraw":524872.1397,"active":133.7885,"net":[22388.063185,36585.72251,41951.42173,45968.93274,49263.16381,43479.24934],"win":[97.06,99.84,99.87,100,100,99.85],"p05":146048.75},{"n":31,"all":96.75,"end":100,"profit":196953.179535,"fee":49237.6748,"surplus":246190.854335,"withdraw":535219.5673,"active":137.1545,"net":[22388.063185,37091.827635,42988.65258,47392.768845,51015.278675,45314.263415],"win":[97.06,99.86,99.92,100,100,99.88],"p05":151085.45},{"n":32,"all":96.82,"end":100,"profit":202214.97792,"fee":50553.134,"surplus":252768.11192,"withdraw":545510.3696,"active":140.5101,"net":[22388.063185,37620.24371,43994.99393,48832.64539,52799.807565,47132.35814],"win":[97.06,99.89,99.94,100,99.99,99.91],"p05":155985.7},{"n":33,"all":96.84,"end":100,"profit":207465.415685,"fee":51865.7387,"surplus":259331.154385,"withdraw":555819.1863,"active":143.869,"net":[22388.063185,38145.16877,45035.94839,50285.37263,54566.5945,48910.00691],"win":[97.06,99.89,99.93,100,99.99,99.95],"p05":161164.9},{"n":34,"all":96.86,"end":100,"profit":212766.228375,"fee":53190.9379,"surplus":265957.166275,"withdraw":566094.9845,"active":147.2412,"net":[22388.063185,38659.37318,46070.21686,51734.56618,56387.8875,50717.05937],"win":[97.06,99.9,99.94,100,100,99.94],"p05":165614.75},{"n":35,"all":96.9,"end":100,"profit":217981.59577,"fee":54494.78,"surplus":272476.37577,"withdraw":576431.8326,"active":150.5908,"net":[22388.063185,39192.74807,47102.560555,53168.275255,58128.54042,52496.188285],"win":[97.06,99.91,99.96,100,100,99.96],"p05":170114.45},{"n":36,"all":96.94,"end":100,"profit":223217.215755,"fee":55803.6854,"surplus":279020.901155,"withdraw":586729.9989,"active":153.9528,"net":[22388.063185,39714.12356,48133.004005,54598.073765,59924.862515,54262.774125],"win":[97.06,99.89,99.98,100,100,100],"p05":174526.95},{"n":37,"all":96.98,"end":100,"profit":228461.59321,"fee":57114.7847,"surplus":285576.37791,"withdraw":597045.9258,"active":157.3249,"net":[22388.063185,40240.079575,49170.31264,56037.258905,61687.99435,56052.669255],"win":[97.06,99.92,99.99,100,100,100],"p05":179868.6},{"n":38,"all":96.98,"end":100,"profit":233748.263955,"fee":58436.451,"surplus":292184.714955,"withdraw":607340.8429,"active":160.7026,"net":[22388.063185,40782.825255,50215.05873,57456.37353,63458.92522,57883.469035],"win":[97.06,99.92,99.99,100,100,100],"p05":184528.55},{"n":39,"all":97,"end":100,"profit":239025.454655,"fee":59755.7407,"surplus":298781.195355,"withdraw":617630.1949,"active":164.065,"net":[22388.063185,41315.509335,51265.37055,58886.352065,65236.752705,59689.147515],"win":[97.06,99.93,100,100,100,100],"p05":190040.55},{"n":40,"all":96.99,"end":100,"profit":244310.327245,"fee":61076.9626,"surplus":305387.289845,"withdraw":627948.5811,"active":167.4363,"net":[22388.063185,41857.044575,52309.435695,60336.790085,67011.573185,61484.38312],"win":[97.06,99.92,100,100,100,100],"p05":194652.7},{"n":41,"all":97,"end":100,"profit":249547.15972,"fee":62386.1678,"surplus":311933.32752,"withdraw":638301.4976,"active":170.803,"net":[22388.063185,42388.471915,53336.71162,61782.78527,68759.150675,63278.144855],"win":[97.06,99.93,100,100,100,100],"p05":199385.35},{"n":42,"all":97,"end":100,"profit":254831.7144,"fee":63707.3064,"surplus":318539.0208,"withdraw":648577.504,"active":174.1633,"net":[22388.063185,42906.24434,54345.90511,63249.10194,70515.7106,65133.995625],"win":[97.06,99.93,100,100,100,100],"p05":204733.2},{"n":43,"all":97.01,"end":100,"profit":260043.03095,"fee":65010.1428,"surplus":325053.17375,"withdraw":658926.025,"active":177.5361,"net":[22388.063185,43413.53128,55365.864435,64673.49856,72254.198935,66958.017355],"win":[97.06,99.94,100,100,100,100],"p05":209437.85},{"n":44,"all":97.01,"end":100,"profit":265297.613365,"fee":66323.7868,"surplus":331621.400165,"withdraw":669237.1427,"active":180.8885,"net":[22388.063185,43946.66234,56412.34994,66128.08463,73997.75515,68748.48492],"win":[97.06,99.95,100,100,100,100],"p05":214240.15},{"n":45,"all":97,"end":100,"profit":270548.361545,"fee":67636.4782,"surplus":338184.839745,"withdraw":679538.3431,"active":184.2531,"net":[22388.063185,44451.714825,57433.0064,67575.870705,75757.95473,70578.2299],"win":[97.06,99.94,100,100,100,100],"p05":219620.45}],"first":1,"months":6}}
+
+
+
+const growNumber=v=>Math.round(v).toLocaleString('ru-RU')
+const growPct=v=>v.toLocaleString('ru-RU',{maximumFractionDigits:2})+'%'
+function growthResult(m,c,n){
+ const r=m.rows[n],hit=m.rows.find(v=>v.all>=c.targetPct)
+ const high=Math.max(1,...r.net.map(Math.abs))
+ const metric=(t,v,d)=>`<div>${t}<strong>${v}</strong><small>${d}</small></div>`
+ return `<div class="growTarget"><div><span>Цель · ${c.targetPct}% серий без убыточных месяцев</span>
+ <h3>${hit?'Порог — '+hit.n+' новых в месяц':'Цель не достигнута до '+c.maximum+' новых в месяц'}</h3></div>
+ <button type="button" data-grow="threshold" ${hit?'':'disabled'}>Показать порог</button></div>
+ <div class="bookLead">
+ ${metric('Все месяцы в плюсе',growPct(r.all),growNumber(c.runs)+' прогонов')}
+ ${metric('В плюсе за срок',growPct(r.end),'Играют к концу · '+growNumber(r.active))}
+ ${metric('Итог площадки',growNumber(r.profit),'Нижние 5% · '+growNumber(r.p05))}
+ ${metric('Реферерам',growNumber(r.fee),'До наград · '+growNumber(r.surplus))}
+ </div>
+ <div class="bookSection"><h3>Результат по месяцам до наград</h3>
+ <div class="growLines">${r.net.map((v,i)=>`<div><span>${i+1} мес.</span><div><i style="left:${50+Math.min(0,v)/high*50}%;width:${Math.abs(v)/high*50}%;background:${v<0?'#ff957e':'#77ddba'}"></i></div><b>${growNumber(v)}</b><span>${growPct(r.win[i])}</span></div>`).join('')}</div>
+ <p>Справа — доля прибыльных прогонов месяца. Порог — первое число новичков, при котором все месяцы одновременно прибыльны в заданной доле прогонов.</p>
+ <p>За период привлечено ${growNumber(n*(m.months-m.first))} профилей. Затраты на привлечение — ${growNumber(n*(m.months-m.first)*c.pricePerUser)}. Игроки вывели с остатками ${growNumber(r.withdraw)} мон.</p></div>`
+}
+const growRead=form=>Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]))
+const growKey=(s,c)=>JSON.stringify([growthSettings(s),Object.values(c)])
+function growthPanel(storage,notify){
+ let c={...growthDefaults},n=25,selected=1,cache=null,job=0
+ const slot=()=> 'air-growth-'+selected
+ function lookup(s,c){
+  const k=growKey(s,c)
+  if(cache?.key===k)return cache.model
+  if(k===growKey(growthSample.settings,growthSample.params))return growthSample.model
+ }
+ function view(s,portable){
+  const fields=keys=>keys.map(k=>{
+   const [,title,,min,max]=growthFields.find(v=>v[0]===k)
+   return `<label>${title}<input type="number" step="1" min="${min}" max="${max}" required inputmode="numeric" name="${k}" value="${c[k]}"></label>`
+  }).join('')
+  const pick=(k,label,a,b)=>`<label>${label}<select name="${k}"><option value="0" ${!c[k]?'selected':''}>${a}</option><option value="1" ${c[k]?'selected':''}>${b}</option></select></label>`
+  const p=s.refPolicy,model=lookup(s,c)
+  const threshold=model?.rows.find(r=>r.all>=c.targetPct)
+  const detail=(label,list)=>`<details><summary>${label}</summary><div class="fields">${fields(list)}</div></details>`
+  n=Math.min(n,c.maximum)
+  return `<section class="bookForm growthPanel tuning">
+  <div class="bookTitle"><h2>Привлечение игроков</h2><button data-a="tab-${portable?5:9}" type="button">Правила рефералов</button></div>
+  <div class="bookNote">Один период · ${p.periodDays} дн. · до ${p.sharePct}% потери · лимит ${p.budgetPct}% чистой прибыли · холд ${p.holdDays} дн.</div>
+  <div class="growQuick"><b id="growthHint">${threshold?'Порог · '+threshold.n+' новичков в месяц при цели '+c.targetPct+'%':'Настройте сценарий'}</b><button type="button" data-grow="compact">Свернуть параметры</button></div>
+  <form class="growForm" data-form="growth">
+  <fieldset><div class="fields">${pick('mixed','Аудитория','Регулярные','Смешанная') }${pick('first','Привлекать с','Первого месяца','Второго месяца')}${fields(['users','retention','pricePerUser','maximum','targetPct','runs'])}</div>
+  ${detail('Взносы, выводы и затраты',['deposit','gift','topup','limit','keep','fee','cost','invited'])}
+  ${detail('Раунды и режимы',['days','rounds','stake','claim','upgrade','air','multiple','step','orbitPct','newcomers','seed'])}
+  ${detail('Состав смешанной аудитории',['passive','casual','heavy'])}
+  <p>Оставшаяся доля смешанной аудитории играет в обычном темпе. Бонусы и коэффициенты берутся из настроек игр. Затраты на период из рефералов (${growNumber(p.expenses)}) учитываются один раз сверх месячных расходов.</p>
+  <div class="growActions"><select id="growthSlot" aria-label="Сценарий">${[1,2,3].map(i=>`<option value="${i}" ${i===selected?'selected':''}>Сценарий ${i}</option>`).join('')}</select>
+  <button type="button" data-grow="save">Сохранить</button><button type="button" data-grow="load">Загрузить</button><button type="button" data-grow="reset">Сбросить</button>
+  <button class="primary" type="submit">Рассчитать</button></div></fieldset>
+  <div class="growActions"><output id="growStatus" role="status">${model?'Расчёт готов · '+growNumber(c.runs)+' прогонов':'Нажмите «Рассчитать» для новых параметров'}</output><button type="button" data-grow="cancel" hidden>Остановить</button></div>
+  </form>
+  <div id="growDisplay" class="book" ${model?'':'hidden'}>
+  <div class="bookTitle"><label for="growN">Новых профилей в месяц &nbsp;<b id="growValue">${n}</b></label><button type="button" data-grow="export">Скачать CSV</button></div>
+  <input id="growN" type="range" min="0" max="${c.maximum}" value="${n}">
+  <div id="growResults">${model?growthResult(model,c,n):''}</div>
+  <p>Одна строка графика — 30 дней или остаток срока. На закрытии все выводят остатки, выплата реферерам учитывается полностью, включая ожидание холда. Задержка и лимит выдачи влияют на сроки получения. Сценарии сохраняются в этом браузере, они не меняют правила игр. Прогноз не гарантирует прибыль.</p></div>
+  </section>`
+ }
+ function update(s,form){
+  const model=lookup(s,c)
+  const box=document.querySelector('#growDisplay')
+  box.hidden=!model
+  const threshold=model?.rows.find(v=>v.all>=c.targetPct)
+  document.querySelector('#growthHint').textContent=threshold?'Порог · '+threshold.n+' новичков в месяц при цели '+c.targetPct+'%':model?'Цель не достигнута':'Настройте сценарий'
+  if(!model)return
+  const range=document.querySelector('#growN')
+  range.max=c.maximum;range.value=n=Math.min(c.maximum,n)
+  document.querySelector('#growValue').textContent=n
+  document.querySelector('#growResults').innerHTML=growthResult(model,c,n)
+ }
+ function input(s,x){
+  if(x.id==='growN'){n=+x.value;update(s);return true}
+  if(!x.closest('[data-form=growth]'))return false
+  if(x.id==='growthSlot'){selected=+x.value;return true}
+  document.querySelector('#growDisplay').hidden=true
+  document.querySelector('#growthHint').textContent='Параметры изменены'
+  document.querySelector('#growStatus').textContent='Параметры изменены. Пересчитайте прогноз.'
+  return true
+ }
+ function params(form){
+  const raw=growRead(form)
+  return Object.fromEntries(Object.keys(growthDefaults).map(k=>[k,raw[k]]))
+ }
+ async function calculate(s,form){
+  const id=++job,config=params(form)
+  const output=form.querySelector('output'),stop=form.querySelector('[data-grow=cancel]')
+  form.querySelector('fieldset').disabled=true;stop.hidden=false
+  document.querySelector('#growDisplay').hidden=true
+  output.textContent='Подготовка расчёта…'
+  try{
+   const model=await growthStudy(s,config,async(i,total)=>{
+    if(!form.isConnected||id!==job)throw Error('Расчёт остановлен')
+    output.textContent='Прогоны · '+growNumber(i)+' / '+growNumber(total)
+    await new Promise(resolve=>setTimeout(resolve,0))
+   })
+   if(id!==job||!form.isConnected)throw Error('Расчёт остановлен')
+   c=config
+   cache={key:growKey(s,c),model}
+   update(s)
+   output.textContent='Готово · '+growNumber(c.runs)+' прогонов'
+  }catch(e){output.textContent=e.message}
+  finally{form.querySelector('fieldset').disabled=false;stop.hidden=true}
+ }
+ function action(k,s,refresh){
+  const form=document.querySelector('[data-form=growth]')
+  const model=lookup(s,c)
+  if(k==='compact'){
+   const fields=form.querySelector('fieldset')
+   fields.hidden=!fields.hidden
+   document.querySelector('[data-grow=compact]').textContent=fields.hidden?'Развернуть параметры':'Свернуть параметры'
+   return
+  }
+  if(k==='cancel'){job++;return}
+  if(k==='threshold'&&model){n=model.rows.find(r=>r.all>=c.targetPct)?.n??n;update(s);return}
+  if(k==='save'){
+   if(!form.reportValidity())return
+   try{storage.setItem(slot(),JSON.stringify(params(form)));notify('Сценарий '+selected+' сохранён')}catch{notify('Не удалось сохранить сценарий')}
+  }
+  if(k==='load'||k==='reset'){
+   try{
+    const raw=k==='reset'?growthDefaults:JSON.parse(storage.getItem(slot()))
+    if(!raw||Object.keys(growthDefaults).some(key=>!Number.isSafeInteger(raw[key])))throw Error()
+    c=Object.fromEntries(Object.keys(growthDefaults).map(key=>[key,raw[key]]))
+    n=Math.min(25,c.maximum);refresh()
+   }catch{notify('В этой ячейке нет сохранённого сценария')}
+  }
+  if(k==='export'&&model){
+   const rows=[['Новых в месяц','Все месяцы в плюсе %','Прибыльный период %','До наград','Реферерам','Прибыль','P05','Выводы с остатками','Играют к концу',...model.rows[0].net.map((_,i)=>'До наград М'+(i+1))],...model.rows.map(r=>[r.n,r.all,r.end,r.surplus,r.fee,r.profit,r.p05,r.withdraw,r.active,...r.net]),[],...Object.entries(c),...Object.entries(s.refPolicy)]
+   const csv=rows.map(row=>row.map(v=>typeof v==='number'?String(+v.toFixed(4)).replace('.',','):v).join(';')).join('\r\n')
+   const a=document.createElement('a')
+   a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}))
+   a.download='air-grade-growth.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+  }
+ }
+ return {view,input,calculate,action}
 }
 
 
@@ -1453,7 +1734,7 @@ function demoStore(storage,items,starter){
   const u=JSON.parse(before||'null')||create()
   const migrate=u.options&&upgradeBonus(u.options)
   if(migrate)u.options={...u.options,...migrate,rev:u.options.rev+1}
-  let options={...defaults,...u.options}
+  let options={...defaults,...u.options,refPolicy:{...refDefaults,...u.options?.refPolicy}}
   const conflict=()=>{throw Object.assign(Error('Состояние изменилось. Проверьте сумму и выбор.'),{status:409})}
   if(path!=='state'&&b.last!==undefined&&b.last!==(u.events[0]?.id||0))conflict()
   if(path!=='state'&&b.rev!==undefined&&b.rev!==options.rev)conflict()
@@ -1579,6 +1860,8 @@ const local=demoStore(storage,[{"name":"Deep Ruby Thompson","price":193,"tone":"
 
 
 
+
+
 const $=q=>document.querySelector(q)
 const paths={
  crew:'M14 20v-2a6 6 0 0 0-12 0v2M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 3a4 4 0 0 1 0 8m1 2a6 6 0 0 1 5 6v1',
@@ -1634,6 +1917,10 @@ async function request(path="state",data={}){return local(path,{last:S?.events[0
 function adopt(state){
   if(!order.length)order=shuffle(state.items.map(x=>x.id))
  if(!state.rules.radar){state.oldVersion=true;state.rules.radar=93}
+ if(!S){
+  const home=Number(storage.getItem?.(state.portable?'air-demo-home':'air-server-home'))
+  if(Number.isInteger(home)&&home>=0&&home<=(state.portable?6:10))tab=home
+ }
  S=state;clockDiff=S.now-Date.now()
   selected=inputs().map(x=>x.id)
   if(!item(target)?.enabled)target=null
@@ -1916,11 +2203,21 @@ async function simulateMonth(form,b){
   if(!lastModel&&form.isConnected)form.querySelector('[data-a=sheet]').disabled=true
  }
 }
+const growth=growthPanel(storage,toast)
+function growthAdmin(){return growth.view(S.rules,S.portable)}
+function showFund(form){
+ const value=k=>form.elements.namedItem(k).valueAsNumber
+ $('#fundPreview').textContent=fundPreview(value('budgetPct'),value('expenses'),$('#fundExample').valueAsNumber,num)
+}
 function refAdmin(){return referralAdmin(S,num)}
+function adminTabs(names){
+ const home=Number(storage.getItem?.(S.portable?'air-demo-home':'air-server-home'))
+ return '<div class="adminNav"><div class="tabs">'+names.map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')+'</div><label>При открытии<select id="adminHome">'+names.map((t,i)=>'<option value="'+i+'" '+(home===i?'selected':'')+'>'+t+'</option>').join('')+'</select></label></div>'
+}
 function demoAdmin(){
- const pages=[scenarioForm,overview,settingsForm,activityForm,calculator,refAdmin]
+ const pages=[scenarioForm,overview,settingsForm,activityForm,calculator,refAdmin,growthAdmin]
  $('main').innerHTML=`<section class="page"><div><h1>Демо-админка</h1><p>Настройки и статистика этого браузера</p></div>
- <div class="tabs">${['Монте-Карло','Сводка','Настройки','Лента и онлайн','За раунд','Рефералы'].map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')}</div>${pages[tab]()}</section>`
+ ${adminTabs(['Монте-Карло','Сводка','Настройки','Лента и онлайн','За раунд','Рефералы','Привлечение'])}${pages[tab]()}</section>`
  if(tab===2)forecast()
  if(tab===4)compute(S)
 }
@@ -2141,6 +2438,8 @@ function showPick(){
 }
 document.addEventListener('click',e=>{
  if(busy&&e.target.closest('a')){e.preventDefault();return}
+ const action=e.target.closest('[data-grow]')
+ if(action?.dataset.grow&&!busy){growth.action(action.dataset.grow,S.rules,render);return}
  const button=e.target.closest('[data-a]')
  if(!button||busy)return
  const [a,v]=button.dataset.a.split('-'),n=Number(v)
@@ -2225,6 +2524,11 @@ document.addEventListener('click',e=>{
    send('upgrade',{ids:selected,target,extra,last:S.events[0]?.id||0,odds:quote(base()+extra,item(target).price,S.rules).odds});break
   case 'daily':send('daily',{},'Бонус начислен');break
   case 'join':send('join',{period:n,ends:S.draws[n].ends},'Вы участвуете');break
+  case 'refreset':{
+   const form=$('[data-form=refpolicy]')
+   for(const [key,value] of Object.entries(refDefaults))form.elements.namedItem(key).value=value
+   showFund(form);break
+  }
   case 'period':showJournal(n);break
   case 'tab':tab=n;if(tab===(S.portable?1:7))showJournal(journalDays);else render();break
   case 'sheet':{
@@ -2243,6 +2547,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{
  const x=e.target
  if(busy)return
+ if(growth.input(S.rules,x))return
+ if(x.closest('[data-form=refpolicy]')){showFund(x.closest('form'));return}
  if(x.name==='chartRange')return
  if(x.closest('[data-form=simulation]')){lastModel=null;$('[data-a=sheet]').disabled=true;$('.bookNote').textContent='Параметры изменены. Пересчитайте прогноз.';$('#monthReport').textContent='Запустите расчёт для новых значений';return}
  if(x.closest('[data-form=settings]'))forecast()
@@ -2261,6 +2567,10 @@ document.addEventListener('input',e=>{
  if(x.dataset.game!==undefined){filters[x.dataset.game].game=+x.value;grid(+x.dataset.game)}
 })
 document.addEventListener('change',e=>{
+ if(e.target.id==='adminHome'){
+  storage.setItem(S.portable?'air-demo-home':'air-server-home',e.target.value)
+  toast('Стартовая вкладка сохранена');return
+ }
  if(e.target.id==='shelfGame'){profileGame=+e.target.value;render();$('#shelfGame')?.focus();return}
  if(e.target.id==='extra'&&!busy)grid(1)
  if(e.target.name==='cap'&&e.target.validity.valid){
@@ -2268,6 +2578,9 @@ document.addEventListener('change',e=>{
   const values=field.value.trim().split(/\s+/).map(Number)
   if(values.some(v=>v>cap))field.value=[...new Set(values.map(v=>Math.min(cap,v)))].join(' ')
  }
+})
+document.addEventListener('reset',e=>{
+ if(e.target.dataset.form==='refpolicy')setTimeout(()=>{if(e.target.isConnected)showFund(e.target)},0)
 })
 document.addEventListener('submit',e=>{
  e.preventDefault()
@@ -2285,6 +2598,7 @@ document.addEventListener('submit',e=>{
   storage[clientKey]=client=b.client;dialog.close();return
  case 'invite':send('invite',{code:b.code.trim().toUpperCase()},'Приглашение принято');return
  case 'profile':send('profile',{name:b.name,avatar:+b.avatar,showName:!!b.showName},'Профиль обновлён');return
+ case 'growth':growth.calculate(S.rules,form);return
  case 'simulation':simulateMonth(form,b);return
  case 'refpolicy':send('admin/referrals',Object.fromEntries(Object.entries(b).map(([k,v])=>[k,Number(v)])),'Правила сохранены');return
  case 'activity':send('admin/activity',{online:!!b.online,feed:!!b.feed,realOnly:!!b.realOnly,min:+b.min,max:+b.max,seconds:+b.seconds},'Настройки ленты сохранены');return
