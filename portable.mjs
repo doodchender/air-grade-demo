@@ -1,5 +1,5 @@
 import {refDefaults,validateRefPolicy} from './public/partners.mjs'
-import {upgradeBonus,checkPayouts,dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
+import {journalSummary,upgradeBonus,checkPayouts,dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
 // Standalone browser simulator. No remote requests, credentials or real wallet.
 import {withWelcome,dailyPrize,quote,upgradeResult,addCoins,message,sample,cargo,sum,failure,rates,weights} from './public/math.mjs'
 import {echo,validArray} from './public/economy.mjs'
@@ -40,7 +40,11 @@ export function demoStore(storage,items,starter){
    check(addCoins(player.balance,amount)>=0,'Недостаточно монет')
    player.balance=addCoins(player.balance,amount)
    u.events.unshift({id:(u.events[0]?.id||0)+1,owner:1,ts:now,name:player.name,amount,kind,details})
-   u.events.length=Math.min(100,u.events.length)
+   if(u.events.length>100){
+    const e=u.events.pop(),stamp=Math.floor(e.ts/86400000)*86400000
+    u.archive??={}
+    u.archive[stamp]=journalSummary(0,now,u.archive[stamp]?{[stamp]:u.archive[stamp]}:{},[e])
+   }
   }
   u.secret??=fresh()
   const draw=async(mode,size)=>{
@@ -130,6 +134,6 @@ export function demoStore(storage,items,starter){
   const fair={nonce:u.serial,commitment:await hash(u.secret)}
   if(storage.getItem(key)!==before)conflict()
   if(path!=='state'||!before||migrate||older)storage.setItem(key,JSON.stringify(u))
-  return {state:{portable:true,starterValue:sum(starter.map(i=>items[i].price)),items,player,flight:u.flight,inventory:u.inventory,events:u.events,rules:options,draws:[],fair,now},result}
+  return {state:{portable:true,starterValue:sum(starter.map(i=>items[i].price)),items,player,archive:u.archive||{},flight:u.flight,inventory:u.inventory,events:u.events,rules:options,draws:[],fair,now},result}
  }
 }

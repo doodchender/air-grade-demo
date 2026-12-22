@@ -174,3 +174,84 @@ form[data-form=balance] select,form[data-form=balance] input{flex:1 1 158px}
 .refPanel .fields label{display:grid;align-content:space-between;gap:8px;min-width:0}
 @media(max-width:850px){.refOverview{grid-template-columns:minmax(0,1fr)}.refOverview section{border-top:1px solid #334855;padding-top:18px}.refBoard dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:440px){.refTrend small{font-size:9px}.refHead h2{font-size:22px}.refBoard .refActions button{width:100%}.refBoard dt{font-size:11px}.refBoard dd{font-size:17px}}
+
+/* Forecast ledger */
+.bookForm,.book{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;font-variant-numeric:tabular-nums}
+.bookForm{--sub:#a7bac8;--edge:#334550;--sea:#7de0be;--peach:#ffb36b}
+.bookTools,.bookTools>div,.bookTitle,.bookLedger>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+.bookTools button{font-size:13px;border-radius:6px;min-height:40px;padding:10px 15px}
+.bookTools button.selected{background:#1d433e;color:#a6f1d8;box-shadow:inset 0 0 0 1px #43776a}
+.bookNote,.bookTitle span,.bookLead small,.book p,.bookAxis span{font-size:12px;color:var(--sub);line-height:1.55}
+.bookConfig>summary,.bookLegacy>summary{cursor:pointer;color:#f8bf89;font-size:13px;font-weight:650;width:fit-content;padding:3px 0}
+.bookConfig>.box,.bookLegacy[open]{margin-top:12px}
+.bookLegacy[open]{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.bookLegacy>summary{color:#c4d2df}
+.book{gap:0;border-bottom:1px solid var(--edge)}
+.book .bookTitle h2,.book h3{margin:0;padding:0;border:0}
+.book .bookTitle h2{font:800 27px Bender,Mont,Arial}
+.book h3{font:700 16px/1.35 Mont,Arial}
+.bookLead,.bookStrip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px 12px;color:#c3d0db;font-size:13px}
+.bookLead{margin-top:14px;border-block:1px solid #485c69;padding:22px 0}
+.bookLead strong,.bookStrip b{display:block;color:#f3f6fb;overflow-wrap:anywhere;letter-spacing:-.03em;margin:7px 0;font:750 clamp(22px,2.4vw,36px)/1.12 Mont,Arial}
+.bookStrip b{font-size:21px}
+.book .minus{color:#ff9481}.book .plus{color:var(--sea)}
+.bookBody{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(292px,1fr);gap:28px;padding-block:22px}
+.bookLedger{padding-left:26px;border-left:1px solid var(--edge)}
+.bookLedger h3{margin-bottom:10px}
+.bookLedger>div{font-size:13px;color:#c4d0da;padding:7px 0}
+.bookLedger>div b{color:#eff4f9;font-weight:650}
+.bookLedger>div:nth-child(7),.bookLedger>div:last-child{border-top:1px solid #415967;margin-top:3px;padding-top:12px;color:white;font-weight:700}
+.bookLedger>div:last-child b{font-size:19px;color:var(--sea)}
+.bookLedger>div:last-child .minus{color:#ff9481}
+.bookSwitch{display:flex;gap:5px 16px;flex-wrap:wrap;align-items:center;margin-top:14px;min-width:0;position:relative}
+.bookSwitch input{position:absolute;width:1px;height:1px;opacity:0}
+.bookSwitch label{color:var(--sub);font-weight:550;cursor:pointer;padding:6px 0;border-bottom:2px solid transparent;display:inline-block}
+.bookSwitch input:checked+label{color:#f3f6f7;border-bottom-color:var(--peach)}
+.bookSwitch input:focus-visible+label{outline:2px solid white}
+.bookPlot{display:none;order:5;flex:0 0 100%;min-width:0;overflow:auto}
+.bookSwitch input:checked+label+.bookPlot{display:block}
+.bookPlot svg{display:block;width:100%;height:160px}
+.bookAxis{display:flex;text-align:center;gap:0}
+.bookAxis span{flex:1;min-width:0;font-size:11px}
+.bookAxis b{display:block;color:#e3edf3;font-size:12px;margin:3px 0;white-space:nowrap}
+.book p{margin:14px 0 0;max-width:100ch}
+.bookSection{padding:22px 0;border-top:1px solid var(--edge);min-width:0}
+.bookSection>h3{margin-bottom:16px}
+.bookScroll{overflow:auto;scrollbar-width:thin}
+.book table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right;font-size:13px;letter-spacing:0}
+.book th,.book td{padding:13px 10px;border:0;border-bottom:1px solid #2e3e49;text-align:right;color:#e1e9ee}
+.book th{font-weight:550}
+.book thead th{color:#acbdc9;font-size:12px;background:#1f303c}
+.book th:first-child{text-align:left;position:sticky;left:0;background:#1b2b37}
+.book tbody tr:hover{background:#183341}
+.bookPlot:has(.bookAxis span:nth-child(9))>*{min-width:800px}
+@media(max-width:850px){
+ .bookBody{grid-template-columns:minmax(0,1fr);gap:18px}
+ .bookLedger{padding:18px 0 0;border:0;border-top:1px solid var(--edge)}
+ .bookLead,.bookStrip{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .bookForm .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .bookPlot:has(.bookAxis span:nth-child(7))>*{min-width:640px}
+}
+@media(max-width:560px){
+ .bookTools>div{width:100%;gap:6px}
+ .bookTools button{flex:1;min-width:0;font-size:12px;padding:9px 5px}
+ .bookLead strong{font-size:23px}
+ .bookLead,.bookStrip{font-size:12px}
+ .bookLead small{font-size:11px}
+ .bookSwitch{column-gap:13px}
+ .bookSwitch label{font-size:11px}
+ .bookAxis span,.bookAxis b{font-size:10px}
+ .bookPlot svg{height:125px}
+ .book table{font-size:12px}
+ .book td,.book th{padding:11px 9px}
+ .bookForm .fields{grid-template-columns:minmax(0,1fr)}
+ .bookConfig .row{flex-wrap:wrap}
+}
+@media(max-width:380px){.bookAxis b{font-size:9px}.bookSwitch{column-gap:9px}.bookLead strong{font-size:20px}}
+
+.journalBar{display:grid;grid-template-columns:88px 1fr 65px;align-items:center;gap:12px;padding:8px 0;font-size:13px}
+.journalBar progress{width:100%;height:13px;accent-color:#7edebc;min-width:0}
+.journalBar b{text-align:right}
+.bookTools>div:has(button:nth-child(4)){flex-wrap:wrap}
+.bookTools>div:has(button:nth-child(4)) button{white-space:nowrap;min-width:64px}
+.bookSection .reportWrap th:first-child{min-width:95px}

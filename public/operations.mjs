@@ -1,3 +1,4 @@
+import {portfolioStudy} from './portfolio.mjs'
 import {recoveryComparison} from './recovery.mjs'
 import {partnerShare} from './community.mjs'
 import {welcomeUnits,quote,refund,cargo,units,coins,sum} from './math.mjs'
@@ -124,11 +125,11 @@ export async function monteCarlo(s,c=baseline,progress){
  const bet=units(stake),basePay=units(daily),extraPay=units(extraDaily),keep=units(c.keep),top=units(c.topup)
  let losses=0,nonPositive=0
  const budgets=[]
- const audit=recoveryComparison()
+ const audit=recoveryComparison(),book=portfolioStudy(c,s.refPolicy)
  const history=Array.from({length:months},()=>({active:0,played:0,winners:0,unique:0,ahead:0,net:[],total:[],rebates:0,cash:0,balance:0,volume:0,entered:0}))
  const projectSeed=(index,month)=>(c.seed+Math.imul(index,0x9E3779B1)+Math.imul(month,0x243f6a89))|0
  for(let run=0;run<runs;run++){
-  audit.start()
+  audit.start();book.start()
   const seats=new Array(users)
   let cumulative=0,unique=0,ahead=0,opening=0
   for(let month=0;month<months;month++){
@@ -140,6 +141,7 @@ export async function monteCarlo(s,c=baseline,progress){
     // Departure happens before the next month. Cash out the balance once, including the fee.
     if(month&&scenarioRandom(id^0x5ca7a9bf)()*100>=c.retention){
      audit.leave(p,month*30)
+     if(p.wallet)book.operation(p,month*30+1,-p.delta,0,p.games,p.wallet,false)
      outgoing+=p.wallet
      seats[i]=p=null
      if(!c.refill)continue
@@ -156,7 +158,7 @@ export async function monteCarlo(s,c=baseline,progress){
      const protectedStart=month>0||c.newcomers===100||(c.newcomers>0&&scenarioRandom(id^0x4824c703)()*100<c.newcomers)
      initial=group.plan?units(c.deposit):0
      incoming+=initial;bonus+=units(c.gift);entered++
-     seats[i]=p={partnerPaid:0,ref:scenarioRandom(id^0x293d53a1)()*100<c.invited,start:month*30,group,protectedStart,wallet:initial+units(c.gift),games:0,delta:0}
+     seats[i]=p={number:month*users+i,partnerPaid:0,ref:scenarioRandom(id^0x293d53a1)()*100<c.invited,start:month*30,group,protectedStart,wallet:initial+units(c.gift),games:0,delta:0}
     }
     active++
     const {group}=p
@@ -191,6 +193,9 @@ export async function monteCarlo(s,c=baseline,progress){
      }
      const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0
      wallet-=cash;taken+=cash
+     if(claim||count!==beforeCount||added!==beforeAdded||cash||(!day&&initial)){
+      book.operation(p,month*30+day+1,-p.delta+initial+added*top+carried-taken-wallet,wallet,p.games+count,cash,!!initial||!!added)
+     }
      if(p.ref&&(claim||count!==beforeCount||added!==beforeAdded||cash)){
       const date=month*30+day
       audit.activity(p,date)
@@ -222,9 +227,12 @@ export async function monteCarlo(s,c=baseline,progress){
    const net=gross-bonus-costs-partnerCost
    cumulative+=net
    audit.month(net+partnerCost)
+   book.month(month,incoming,outgoing,liability,bonus,volume,played,ahead,unique)
    if(month===months-1){
     for(const seat of seats)if(seat)audit.leave(seat,months*30)
     audit.finish(Math.round(liability*c.fee/100))
+    for(const seat of seats)if(seat?.wallet)book.operation(seat,months*30,-seat.delta,0,seat.games,seat.wallet,false)
+    book.finish()
    }
    const row=history[month]
    row.active+=active;row.entered+=entered;row.played+=played;row.winners+=winners;row.unique+=unique;row.ahead+=ahead
@@ -255,5 +263,17 @@ export async function monteCarlo(s,c=baseline,progress){
  const cohorts=groups.map(g=>({name:g.name,players:g.players/runs,positive:g.positive/runs,delta:g.players?coins(g.profit)/g.players:0}))
  budgets.sort((a,b)=>a-b)
  const budget={mean:sum(budgets)/runs,p01:budgets[Math.ceil(runs*.01)-1],maxDaily,expense:users*30*maxDaily}
- return {recovery:audit.report(),closing:audit.budget(),timeline,summary,margin,lossPercent:100*losses/runs,positivePercent:100*(runs-nonPositive)/runs,budget,cohorts}
+ return {portfolio:book.report(),recovery:audit.report(),closing:audit.budget(),timeline,summary,margin,lossPercent:100*losses/runs,positivePercent:100*(runs-nonPositive)/runs,budget,cohorts}
+}
+export function journalSummary(days,now,archive,events){
+ const from=days?(Math.floor(now/86400000)+1-days)*86400000:0
+ const rows=settledStats(events.filter(e=>e.ts>=from))
+ for(const [stamp,old] of Object.entries(archive)){
+  if(Number(stamp)<from)continue
+  rows.forEach((v,i)=>{
+   for(const k of ['staked','returned','profit'])v[k]=coins(units(v[k])+units(old[i][k]))
+   v.rounds+=old[i].rounds
+  })
+ }
+ return rows
 }

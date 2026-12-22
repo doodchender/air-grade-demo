@@ -452,6 +452,212 @@ function recoveryStress({rate,cap,cashback},late=[50,20,5,3,2]){
 
 
 
+// Day t is the end of day t (UTC boundary before day t+1). The event tape
+// lets us reuse the same player draws while settling across all hosts at once.
+function portfolioStudy(c,policy){
+ const p={...refDefaults,...policy},end=c.months*30,wait=Math.max(p.holdDays,Math.ceil(p.delayHours/24))
+ const hosts=Math.min(10,c.users),fixed=units(c.cost),extra=units(p.expenses)
+ const lossChanges=new Float64Array(end+1),cash=new Float64Array(end+1)
+ const months=Array.from({length:c.months},()=>({}))
+ const sums={},tail=[],net=[],ref=[],out=[],actual=[],prior=[]
+ let opened,totals,candidates
+ function start(){
+  lossChanges.fill(0);cash.fill(0)
+  opened=0;totals={};candidates=[]
+ }
+ function operation(person,day,loss,balance,rounds,withdrawal,funded){
+  cash[day]+=withdrawal
+  if(!person.ref)return
+  if(funded)person.funded=true
+  if(!person.funded)return
+  lossChanges[day]+=loss-(person.booked||0)
+  person.booked=loss
+  if(person.pending){person.pending.until=day;person.pending=null}
+  if(balance<300&&rounds>=p.minRounds&&loss>0){
+   const event={guest:person.number,rounds,loss,hours:wait*24,due:day+wait,until:Infinity,base:0}
+   candidates.push(event);person.pending=event
+  }
+ }
+ function month(index,incoming,outgoing,balance,bonus,volume,played,ahead,unique){
+  const m=months[index]
+  for(const [key,val] of Object.entries({incoming,outgoing,bonus,volume})){
+   totals[key]=(totals[key]||0)+val
+   m[key]=(m[key]||0)+coins(val)
+  }
+  m.played=(m.played||0)+played
+  m.balance=(m.balance||0)+coins(balance)
+  totals.balance=balance
+  totals.ahead=ahead;totals.unique=unique
+  totals[index]=incoming+opened-outgoing-balance
+  opened=balance
+ }
+ function finish(){
+  const due=candidates.filter(r=>r.due<r.until).sort((a,b)=>a.due-b.due||a.guest-b.guest)
+  const bases=new Map(),queue=new Uint32Array(hosts)
+  let earned=0,committed=0,group=0,drawn=0,scheduled=0,eligible=[],saved=0,paid=0
+  let approvals=0,previous=0,operating=0,fees=0
+  const to=end+wait
+  for(let day=1;day<=to;day++){
+   if(day<=end){
+    group+=lossChanges[day];drawn+=cash[day]
+   }
+   while(scheduled<due.length&&due[scheduled].due===day){
+    const r=due[scheduled++]
+    r.base=bases.get(r.guest)||0
+    if(r.loss>r.base)eligible.push(r)
+   }
+   if(eligible.length){
+    eligible=eligible.filter(e=>day<e.until)
+    const costs=extra+Math.round(fixed*Math.min(day,end)/30)+Math.round(drawn*c.fee/100)
+    const plan=refPlan(p,group-costs,committed,eligible)
+    if(plan.allocated){
+     for(const a of plan.awards){
+      bases.set(a.guest,a.loss)
+      if(a.amount){
+       const host=a.guest%hosts
+       earned+=a.amount;approvals++
+       if(queue[host]++<p.dailyLimit)paid+=a.amount
+       else backlog.push([host,a.amount])
+      }
+     }
+     committed+=plan.allocated
+     eligible=[]
+    }
+   }
+   if(day<=end&&day%30===0){
+    const i=day/30-1,m=months[i]
+    const awards=committed-previous
+    previous=committed
+    // Terminal cashouts are included in final settlement only.
+    const charge=Math.round((drawn-(day===end?totals.balance:0))*c.fee/100)-fees
+    fees+=charge
+    const result=coins(totals[i]-charge-fixed-(i?0:extra))-awards
+    operating+=result
+    m.net=(m.net||0)+result
+    m.total=(m.total||0)+operating
+    m.awards=(m.awards||0)+awards
+    m.losses=(m.losses||0)+Number(result<0)
+   }
+   if(day===end){saved=committed;totals.paid=paid}
+   queue.fill(0)
+   if(day<end&&backlog.length){
+    backlog=backlog.filter(([host,amount])=>{
+     if(queue[host]++>=p.dailyLimit)return true
+     paid+=amount;return false
+    })
+   }
+   if(day>=end&&scheduled===due.length&&!eligible.length)break
+  }
+  if(fees!==Math.round(totals.outgoing*c.fee/100))throw Error('Расходы на вывод не совпадают')
+  if(drawn!==totals.outgoing+totals.balance||earned!==committed)throw Error('Ошибка сверки выплат')
+  const charges=Math.round(drawn*c.fee/100),expenses=fixed*c.months+extra
+  const before=coins(totals.incoming-drawn-charges-expenses),result=before-committed
+  if(Math.abs(operating+saved+coins(fees-charges)-before)>.0001)throw Error('Ошибка сверки месяцев')
+  const metrics={incoming:coins(totals.incoming),withdrawn:coins(totals.outgoing),balance:coins(totals.balance),
+   payout:coins(drawn),fees:coins(charges),expenses:coins(expenses),bonus:coins(totals.bonus),volume:coins(totals.volume),
+   before,approved:saved,paid:totals.paid,reserve:saved-totals.paid,later:committed-saved,partners:committed,
+   approvals,operating,result,winners:totals.ahead,players:totals.unique}
+  for(const [k,v] of Object.entries(metrics))sums[k]=(sums[k]||0)+v
+  net.push(result);tail.push(operating);ref.push(committed);out.push(coins(drawn));actual.push(coins(totals.outgoing));prior.push(before)
+ }
+ let backlog
+ function report(){
+  const avg=row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,v/net.length]))
+  const range=a=>{
+   a.sort((a,b)=>a-b)
+   const at=q=>a[Math.ceil(a.length*q)-1]
+   return {p05:at(.05),median:at(.5),p95:at(.95),loss:100*a.filter(n=>n<0).length/a.length,zero:100*a.filter(n=>n===0).length/a.length}
+  }
+  return {means:avg(sums),series:months.map(avg),ranges:{result:range(net),operating:range(tail),before:range(prior),partners:range(ref),payout:range(out),withdrawn:range(actual)},hosts,wait,p}
+ }
+ return {start(){start();backlog=[]},operation,month,finish,report}
+}
+
+// Generated by node study-portfolio.mjs --snapshot
+const forecastSample={"settings":{"rate":94,"cap":80,"cashback":2,"radar":93,"rates":[0,25,50,75,95,122,180,355],"weights":[1,1,1,1],"daily":1,"extraDaily":1,"extraChance":20,"bonusVersion":2,"refPolicy":{"holdDays":30,"budgetPct":25,"sharePct":50,"delayHours":24,"minRounds":10,"dailyLimit":10,"expenses":0}},"scenario":{"users":100,"days":10,"rounds":10,"stake":100,"deposit":2500,"gift":0,"topup":1000,"limit":2,"keep":2500,"claim":100,"fee":5,"cost":30000,"upgrade":50,"air":25,"multiple":2,"step":7,"invited":100,"orbitPct":0,"newcomers":100,"months":6,"retention":80,"runs":10000,"seed":4217,"mixed":0,"full":0,"refill":0},"portfolio":{"means":{"incoming":448614.9,"withdrawn":176501.785,"balance":39323.4243,"payout":215825.2093,"fees":10791.260465,"expenses":180000,"bonus":24629.1935,"volume":3667743.47,"before":41998.430235,"approved":15011.7682,"paid":15011.7682,"reserve":0,"later":36.15,"partners":15047.9182,"approvals":36.2538,"operating":28952.83325,"result":26950.512035,"winners":17.5843,"players":100},"series":[{"incoming":262191.6,"outgoing":55323.8043,"bonus":14937.44,"volume":999966.73,"played":100,"balance":151713.5423,"net":22388.063185,"total":22388.063185,"awards":0,"losses":0.0294},{"incoming":45636.1,"outgoing":42845.4165,"bonus":2882.5708,"volume":796181.54,"played":80.0704,"balance":101503.6413,"net":20858.313675,"total":43246.37686,"awards":0,"losses":0.0257},{"incoming":45966.3,"outgoing":27600.9719,"bonus":2306.2195,"volume":634467.64,"played":64.0525,"balance":77637.0552,"net":3670.297505,"total":46916.674365,"awards":7181.5681,"losses":0.3625},{"incoming":38636.9,"outgoing":20971.9772,"bonus":1844.8206,"volume":506913.4,"played":51.2414,"balance":61500.5928,"net":-3058.51026,"total":43858.164105,"awards":5811.2966,"losses":0.6261},{"incoming":31211.1,"outgoing":16548.2496,"bonus":1475.8847,"volume":405456.63,"played":40.9928,"balance":49137.3868,"net":-5461.73158,"total":38396.432525,"awards":1660.3755,"losses":0.753},{"incoming":24972.9,"outgoing":13211.3655,"bonus":1182.2579,"volume":324757.53,"played":32.8388,"balance":39323.4243,"net":-9443.599275,"total":28952.83325,"awards":358.528,"losses":0.9027}],"ranges":{"result":{"p05":-8288.05,"median":26981.95,"p95":61922.95,"loss":10.15,"zero":0},"operating":{"p05":-6337.2,"median":28978.7,"p95":64202.3,"loss":8.67,"zero":0},"before":{"p05":-778.6,"median":41814,"p95":84969.7,"loss":5.31,"zero":0},"partners":{"p05":6741,"median":14870,"p95":23889,"loss":0,"zero":0.04},"payout":{"p05":196388,"median":215711,"p95":236038,"loss":0,"zero":0},"withdrawn":{"p05":157384,"median":176269,"p95":196163,"loss":0,"zero":0}},"hosts":10,"wait":30,"p":{"holdDays":30,"budgetPct":25,"sharePct":50,"delayHours":24,"minRounds":10,"dailyLimit":10,"expenses":0}},"stable":{"means":{"incoming":618474.1,"withdrawn":114093.1053,"balance":119758.7871,"payout":233851.8924,"fees":11692.59462,"expenses":180000,"bonus":32938.457,"volume":5951931.71,"before":192929.61298,"approved":0,"paid":0,"reserve":0,"later":48231.912,"partners":48231.912,"approvals":90.9424,"operating":198917.552335,"result":144697.70098,"winners":9.0261,"players":100},"series":[{"incoming":262191.6,"outgoing":55323.8043,"bonus":14937.44,"volume":999966.73,"played":100,"balance":151713.5423,"net":22388.063185,"total":22388.063185,"awards":0,"losses":0.0294},{"incoming":56972.5,"outgoing":15732.0327,"bonus":3600.2889,"volume":994318.41,"played":100,"balance":126800.6673,"net":35366.740665,"total":57754.80385,"awards":0,"losses":0.0018},{"incoming":71759.8,"outgoing":11425.1825,"bonus":3600.5646,"volume":990529.27,"played":100,"balance":121240.8342,"net":35323.191475,"total":93077.995325,"awards":0,"losses":0.0012},{"incoming":75340.5,"outgoing":10657.2869,"bonus":3599.9923,"volume":989266.44,"played":100,"balance":120031.9226,"net":35359.260355,"total":128437.25568,"awards":0,"losses":0.0015},{"incoming":76111.1,"outgoing":10501.6268,"bonus":3600.0544,"volume":988955.76,"played":100,"balance":119891.9876,"net":35224.32686,"total":163661.58254,"awards":0,"losses":0.0016},{"incoming":76098.6,"outgoing":10453.1721,"bonus":3600.1168,"volume":988895.1,"played":100,"balance":119758.7871,"net":35255.969795,"total":198917.552335,"awards":0,"losses":0.0016}],"ranges":{"result":{"p05":108889.1,"median":144788.2,"p95":180193.6,"loss":0,"zero":0},"operating":{"p05":151381.45,"median":199007.05,"p95":246011.15,"loss":0,"zero":0},"before":{"p05":145185.1,"median":193050.2,"p95":240257.6,"loss":0,"zero":0},"partners":{"p05":36296,"median":48262,"p95":60064,"loss":0,"zero":0},"payout":{"p05":212408,"median":233721,"p95":255940,"loss":0,"zero":0},"withdrawn":{"p05":97202,"median":113884,"p95":131636,"loss":0,"zero":0}},"hosts":10,"wait":30,"p":{"holdDays":30,"budgetPct":25,"sharePct":50,"delayHours":24,"minRounds":10,"dailyLimit":10,"expenses":0}}}
+
+
+const matchPreset=(now,ref)=>Object.keys(ref).every(key=>typeof ref[key]==='object'?now?.[key]&&matchPreset(now[key],ref[key]):now?.[key]===ref[key])
+function savedForecast(s,c){
+ if(!matchPreset(s,forecastSample.settings))return null
+ const {scenario,portfolio,stable}=forecastSample
+ if(matchPreset(c,scenario))return portfolio
+ return matchPreset(c,{...scenario,retention:100})?stable:null
+}
+const roundView=v=>Math.round(v).toLocaleString('ru-RU').replaceAll('-','−')
+const pctView=x=>Number(x.toFixed(2)).toLocaleString('ru-RU')+'%'
+const signedView=x=>`<b class="${x<0?'minus':'plus'}">${x>0?'+':''}${roundView(x)}</b>`
+const seriesKeys=[['total','За весь срок'],['net','По месяцам'],['awards','Реферерам']]
+const dataCols=[['played','Играли'],['incoming','Взносы'],['outgoing','Выводы'],['balance','Остатки'],['awards','Начислено'],['net','Прибыль'],['total','Накоплено']]
+function balanceGraph(series,key){
+ const values=series.map(m=>m[key])
+ const hi=Math.max(0,...values),lo=Math.min(0,...values)
+ const y=v=>Math.round(15+136*(hi-v)/(hi-lo||1)),x=i=>300*(2*i+1)/series.length
+ const coords=values.map((v,i)=>x(i)+','+y(v)).join(' ')
+ const w=Math.min(54,300/series.length)
+ return `<div class="bookPlot"><svg viewBox="0 0 600 168" preserveAspectRatio="none" role="img" aria-label="Динамика за период">
+ ${[15,49,83,117,151].map(a=>`<path d="M0 ${a}H600" stroke="#30414c" stroke-dasharray="3 4"/>`).join('')}
+ <path d="M0 ${y(0)}H600" stroke="#718591"/>
+ ${key==='total'?`<polygon points="${x(0)},${y(0)} ${coords} ${x(series.length-1)},${y(0)}" fill="#6ed6b0" opacity=".09"/>
+ <polyline points="${coords}" fill="none" stroke="#77ddba" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+ ${values.map((v,i)=>`<circle cx="${x(i)}" cy="${y(v)}" r="5" fill="#11202a" stroke="#77ddba" stroke-width="3"/>`).join('')}`:
+ values.map((v,i)=>`<rect x="${x(i)-w/2}" y="${Math.min(y(v),y(0))}" width="${w}" height="${Math.abs(y(v)-y(0))}" fill="${v<0?'#f68c76':key==='awards'?'#ffb96a':'#77ddba'}"/>`).join('')}
+ </svg><div class="bookAxis">${values.map((v,i)=>`<span>Мес. ${i+1}<b>${roundView(v)}</b></span>`).join('')}</div></div>`
+}
+function portfolioTable(data,c){
+ const {means:m,ranges:r,series,p,hosts,wait}=data
+ const rows=[['Взносы',m.incoming],['Выводы за срок',-m.withdrawn],['Остаток к выводу',-m.balance],['Комиссии',-m.fees],['Расходы',-m.expenses],['До наград',m.before],['Реферерам',-m.partners],['Чистый итог',m.result]]
+ const firstLoss=series.findIndex(v=>v.net<0)
+ const fraction=m.before>0?pctView(m.partners/m.before*100):'—'
+ const metrics=[
+ ['Итог площадки',signedView(m.result),'Убыток в '+pctView(r.result.loss)+' прогонов'],
+ ['Выводы игроков',roundView(m.payout),'Включая остаток '+roundView(m.balance)],
+ ['Награды реферерам',roundView(m.partners),'До конца срока выдано '+roundView(m.paid)],
+ ['Игроки в плюсе',Number(m.winners.toFixed(1)).toLocaleString('ru-RU'),'Из '+roundView(m.players)+' сыгравших']
+ ]
+ return `<section class="book">
+ <div class="bookTitle"><h2>Прогноз на ${c.months} мес.</h2><span>${roundView(c.runs)} прогонов · виртуальные монеты</span></div>
+ <div class="bookLead">${metrics.map(([k,v,t])=>`<div>${k}<strong>${v}</strong><small>${t}</small></div>`).join('')}</div>
+ <div class="bookBody"><div class="bookChart">
+ <h3>Прибыль и начисления</h3>
+ <div class="bookSwitch">${seriesKeys.map(([key,label],i)=>`<input type="radio" name="chartRange" form="chartView" id="book${i}" ${!i?'checked':''}><label for="book${i}">${label}</label>${balanceGraph(series,key)}`).join('')}</div>
+ <p>${firstLoss>=0?'Первый убыточный месяц в среднем — '+(firstLoss+1)+'-й. ':'В среднем все месяцы закрылись без убытка. '}В последнем месяце играют ${roundView(series.at(-1).played)} чел. График отражает результат до финального вывода остатков.</p>
+ </div><div class="bookLedger"><h3>Расчёт после закрытия</h3>
+ ${rows.map(([t,v])=>`<div><span>${t}</span>${signedView(v)}</div>`).join('')}</div></div>
+ <div class="bookSection"><h3>Движение монет по месяцам</h3>
+ <div class="bookScroll"><table><thead><tr><th>Мес.</th>${dataCols.map(([,t])=>'<th>'+t+'</th>').join('')}<th>Риск убытка</th></tr></thead>
+ <tbody>${series.map((m,i)=>`<tr><th>${i+1}</th>${dataCols.map(([k])=>`<td>${k==='net'||k==='total'?signedView(m[k]):roundView(m[k])}</td>`).join('')}<td>${pctView(m.losses*100)}</td></tr>`).join('')}</tbody></table></div>
+ <p>К концу срока у площадки ${roundView(m.operating)} после резерва. При полном закрытии игроки выводят ещё ${roundView(m.balance)}. Остатки уже вычтены из прибыли. Дополнительно учитываем комиссию за их вывод и поздние награды.</p></div>
+ <div class="bookSection"><h3>Реферальные выплаты</h3>
+ <div class="bookStrip">${[['Выдано',m.paid],['В резерве',m.reserve],['После холда',m.later],['Доля прибыли',fraction]].map(([k,v])=>`<div>${k}<b>${typeof v==='string'?v:roundView(v)}</b></div>`).join('')}</div>
+ <p>Холд ${p.holdDays} дн. · бюджет ${p.budgetPct}% · ставка до ${p.sharePct}% · минимум ${p.minRounds} раундов. Лимит пересчитывается ежедневно. Подтверждённое сохраняется, даже если прибыль позже снизилась. Поэтому доля от итоговой прибыли может превысить ${p.budgetPct}%.</p>
+ <p>${hosts} приглашающих забирают до ${p.dailyLimit} наград в сутки каждый. После финального вывода отслеживаем ещё ${wait} дн. без новых игр и затрат. Награды за пределами срока включены в итог.</p></div>
+ <div class="bookSection"><h3>Разброс результатов</h3>
+ <div class="bookScroll"><table><thead><tr><th>За весь срок</th><th>Нижние 5%</th><th>Медиана</th><th>Верхние 5%</th><th>Среднее</th></tr></thead>
+ <tbody>${[['result','Прибыль'],['payout','Игрокам'],['partners','Реферерам']].map(([key,title])=>`<tr><th>${title}</th>${[r[key].p05,r[key].median,r[key].p95,m[key]].map(v=>'<td>'+roundView(v)+'</td>').join('')}</tr>`).join('')}</tbody></table></div>
+ <p>Среднее по прогонам. Суммы округлены до монеты. Доля убыточных прогонов до наград — ${pctView(r.before.loss)}, после — ${pctView(r.result.loss)}. Расходы составляют ${roundView(c.cost)} в месяц плюс ${roundView(p.expenses)} из настроек рефералов за весь срок. Не указывайте один расход дважды.</p></div>
+ </section>`
+}
+function statementCsv(data,c){
+ const {means,series,p}=data
+ const lines=[['Месяц',...dataCols.map(([,title])=>title),'Доля убыточных прогонов, %'],
+ ...series.map((r,i)=>[i+1,...dataCols.map(([k])=>r[k]),r.losses*100]),
+ [],['Итог с закрытием','Монет'],['Игроков в плюсе',means.winners],['Взносы',means.incoming],['Выводы',means.withdrawn],['Остаток',means.balance],['Комиссии',means.fees],['Расходы',means.expenses],['Получили рефереры',means.paid],['В резерве',means.reserve],['После холда',means.later],['Всего наград',means.partners],['Прибыль',means.result],['Убыточных прогонов (%)',data.ranges.result.loss],[],['За весь срок','5%','Медиана','95%'],...[['Прибыль','result'],['Выводы с остатками','payout'],['Награды','partners']].map(([label,key])=>[label,...['p05','median','p95'].map(n=>data.ranges[key][n])]),[],['Параметр','Значение'],...Object.entries({...c,...p})]
+ const csv=lines.map(row=>row.map(v=>typeof v==='number'?String(+v.toFixed(4)).replace('.',','):v).join(';')).join('\r\n')
+ return '\ufeff'+csv
+}
+function statementFile(data,c){
+ const csv=statementCsv(data,c)
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}))
+ link.download='air-grade-'+c.months+'m.csv'
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000)
+}
+
+
+
+
+
 
 function checkPayouts({rate,cashback,rates,weights},check,mode){
  if(!mode||mode==='upgrade')check(rate+cashback<=100,'Сумма коэффициента и кешбэка не должна превышать 100%')
@@ -575,11 +781,11 @@ async function monteCarlo(s,c=baseline,progress){
  const bet=units(stake),basePay=units(daily),extraPay=units(extraDaily),keep=units(c.keep),top=units(c.topup)
  let losses=0,nonPositive=0
  const budgets=[]
- const audit=recoveryComparison()
+ const audit=recoveryComparison(),book=portfolioStudy(c,s.refPolicy)
  const history=Array.from({length:months},()=>({active:0,played:0,winners:0,unique:0,ahead:0,net:[],total:[],rebates:0,cash:0,balance:0,volume:0,entered:0}))
  const projectSeed=(index,month)=>(c.seed+Math.imul(index,0x9E3779B1)+Math.imul(month,0x243f6a89))|0
  for(let run=0;run<runs;run++){
-  audit.start()
+  audit.start();book.start()
   const seats=new Array(users)
   let cumulative=0,unique=0,ahead=0,opening=0
   for(let month=0;month<months;month++){
@@ -591,6 +797,7 @@ async function monteCarlo(s,c=baseline,progress){
     // Departure happens before the next month. Cash out the balance once, including the fee.
     if(month&&scenarioRandom(id^0x5ca7a9bf)()*100>=c.retention){
      audit.leave(p,month*30)
+     if(p.wallet)book.operation(p,month*30+1,-p.delta,0,p.games,p.wallet,false)
      outgoing+=p.wallet
      seats[i]=p=null
      if(!c.refill)continue
@@ -607,7 +814,7 @@ async function monteCarlo(s,c=baseline,progress){
      const protectedStart=month>0||c.newcomers===100||(c.newcomers>0&&scenarioRandom(id^0x4824c703)()*100<c.newcomers)
      initial=group.plan?units(c.deposit):0
      incoming+=initial;bonus+=units(c.gift);entered++
-     seats[i]=p={partnerPaid:0,ref:scenarioRandom(id^0x293d53a1)()*100<c.invited,start:month*30,group,protectedStart,wallet:initial+units(c.gift),games:0,delta:0}
+     seats[i]=p={number:month*users+i,partnerPaid:0,ref:scenarioRandom(id^0x293d53a1)()*100<c.invited,start:month*30,group,protectedStart,wallet:initial+units(c.gift),games:0,delta:0}
     }
     active++
     const {group}=p
@@ -642,6 +849,9 @@ async function monteCarlo(s,c=baseline,progress){
      }
      const cash=claim||(play&&plan)?Math.max(0,wallet-keep):0
      wallet-=cash;taken+=cash
+     if(claim||count!==beforeCount||added!==beforeAdded||cash||(!day&&initial)){
+      book.operation(p,month*30+day+1,-p.delta+initial+added*top+carried-taken-wallet,wallet,p.games+count,cash,!!initial||!!added)
+     }
      if(p.ref&&(claim||count!==beforeCount||added!==beforeAdded||cash)){
       const date=month*30+day
       audit.activity(p,date)
@@ -673,9 +883,12 @@ async function monteCarlo(s,c=baseline,progress){
    const net=gross-bonus-costs-partnerCost
    cumulative+=net
    audit.month(net+partnerCost)
+   book.month(month,incoming,outgoing,liability,bonus,volume,played,ahead,unique)
    if(month===months-1){
     for(const seat of seats)if(seat)audit.leave(seat,months*30)
     audit.finish(Math.round(liability*c.fee/100))
+    for(const seat of seats)if(seat?.wallet)book.operation(seat,months*30,-seat.delta,0,seat.games,seat.wallet,false)
+    book.finish()
    }
    const row=history[month]
    row.active+=active;row.entered+=entered;row.played+=played;row.winners+=winners;row.unique+=unique;row.ahead+=ahead
@@ -706,7 +919,19 @@ async function monteCarlo(s,c=baseline,progress){
  const cohorts=groups.map(g=>({name:g.name,players:g.players/runs,positive:g.positive/runs,delta:g.players?coins(g.profit)/g.players:0}))
  budgets.sort((a,b)=>a-b)
  const budget={mean:sum(budgets)/runs,p01:budgets[Math.ceil(runs*.01)-1],maxDaily,expense:users*30*maxDaily}
- return {recovery:audit.report(),closing:audit.budget(),timeline,summary,margin,lossPercent:100*losses/runs,positivePercent:100*(runs-nonPositive)/runs,budget,cohorts}
+ return {portfolio:book.report(),recovery:audit.report(),closing:audit.budget(),timeline,summary,margin,lossPercent:100*losses/runs,positivePercent:100*(runs-nonPositive)/runs,budget,cohorts}
+}
+function journalSummary(days,now,archive,events){
+ const from=days?(Math.floor(now/86400000)+1-days)*86400000:0
+ const rows=settledStats(events.filter(e=>e.ts>=from))
+ for(const [stamp,old] of Object.entries(archive)){
+  if(Number(stamp)<from)continue
+  rows.forEach((v,i)=>{
+   for(const k of ['staked','returned','profit'])v[k]=coins(units(v[k])+units(old[i][k]))
+   v.rounds+=old[i].rounds
+  })
+ }
+ return rows
 }
 
 
@@ -1241,7 +1466,11 @@ function demoStore(storage,items,starter){
    check(addCoins(player.balance,amount)>=0,'Недостаточно монет')
    player.balance=addCoins(player.balance,amount)
    u.events.unshift({id:(u.events[0]?.id||0)+1,owner:1,ts:now,name:player.name,amount,kind,details})
-   u.events.length=Math.min(100,u.events.length)
+   if(u.events.length>100){
+    const e=u.events.pop(),stamp=Math.floor(e.ts/86400000)*86400000
+    u.archive??={}
+    u.archive[stamp]=journalSummary(0,now,u.archive[stamp]?{[stamp]:u.archive[stamp]}:{},[e])
+   }
   }
   u.secret??=fresh()
   const draw=async(mode,size)=>{
@@ -1331,12 +1560,14 @@ function demoStore(storage,items,starter){
   const fair={nonce:u.serial,commitment:await hash(u.secret)}
   if(storage.getItem(key)!==before)conflict()
   if(path!=='state'||!before||migrate||older)storage.setItem(key,JSON.stringify(u))
-  return {state:{portable:true,starterValue:sum(starter.map(i=>items[i].price)),items,player,flight:u.flight,inventory:u.inventory,events:u.events,rules:options,draws:[],fair,now},result}
+  return {state:{portable:true,starterValue:sum(starter.map(i=>items[i].price)),items,player,archive:u.archive||{},flight:u.flight,inventory:u.inventory,events:u.events,rules:options,draws:[],fair,now},result}
  }
 }
 
 const storage=(()=>{try{localStorage.setItem('portable-probe','1');localStorage.removeItem('portable-probe');return localStorage}catch{const data={};return {getItem:k=>data[k],setItem:(k,v)=>data[k]=v,removeItem:k=>delete data[k]}}})()
 const local=demoStore(storage,[{"name":"Deep Ruby Thompson","price":193,"tone":"purple","game":"Rust","file":"p0.png","id":0,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Comics AR","price":1069,"tone":"gold","game":"Rust","file":"p1.png","id":1,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Ramen Large Wood Box","price":93,"tone":"red","game":"Rust","file":"p2.png","id":2,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Chaos Arbiter","price":203,"tone":"red","game":"Dota 2","file":"p3.png","id":3,"enabled":1,"grade":"Immortal","source":"Dota 2 · items_game"},{"name":"Mythical UFO Flight Helmet","price":3300,"tone":"gold","game":"Unturned","file":"p4.png","id":4,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"No Mercy SAR","price":123,"tone":"blue","game":"Rust","file":"p5.png","id":5,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Chameleon DBS","price":75,"tone":"purple","game":"Rust","file":"p6.png","id":6,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Oaths of the Dragonborn Shoulders","price":91,"tone":"blue","game":"Dota 2","file":"p7.png","id":7,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Snowman Furnace","price":89,"tone":"blue","game":"Rust","file":"p8.png","id":8,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Golden Eye of Ix'yxa","price":24,"tone":"purple","game":"Dota 2","file":"p9.png","id":9,"enabled":1,"grade":"Immortal","source":"Dota 2 · items_game"},{"name":"Mythical Burning Bike Mask","price":700,"tone":"purple","game":"Unturned","file":"p10.png","id":10,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Cute Panda Furnace","price":39,"tone":"gold","game":"Rust","file":"p11.png","id":11,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Radioactive Dusk Zubeknakov","price":8000,"tone":"red","game":"Unturned","file":"p12.png","id":12,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Forest Camo Bag","price":540,"tone":"green","game":"Rust","file":"p13.png","id":13,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Wyrmwrought Flare","price":42,"tone":"red","game":"Dota 2","file":"p14.png","id":14,"enabled":1,"grade":"Immortal","source":"Dota 2 · items_game"},{"name":"Mythical Sky Lantern Keytar","price":900,"tone":"gold","game":"Unturned","file":"p15.png","id":15,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Chrome Wave DBS","price":65,"tone":"blue","game":"Rust","file":"p16.png","id":16,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"No Mercy Wood Jacket","price":128,"tone":"blue","game":"Rust","file":"p17.png","id":17,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Radioactive Millennium Fusilaut","price":4000,"tone":"gold","game":"Unturned","file":"p18.png","id":18,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"First Night of the Summer Child","price":62,"tone":"blue","game":"Dota 2","file":"p19.png","id":19,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Aristocrat Hide Poncho","price":106,"tone":"gold","game":"Rust","file":"p20.png","id":20,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Mythical Blossoming Green Split Hoodie","price":1000,"tone":"green","game":"Unturned","file":"p21.png","id":21,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Rocket Door","price":34,"tone":"blue","game":"Rust","file":"p22.png","id":22,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Dead Reckoning Chest","price":17,"tone":"gold","game":"Dota 2","file":"p23.png","id":23,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Seasons Beatings","price":46,"tone":"red","game":"Rust","file":"p24.png","id":24,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Mythical Snowflake Blast Helmet","price":3000,"tone":"gold","game":"Unturned","file":"p25.png","id":25,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Requiem for Red Wolf Clan Wolves","price":34,"tone":"purple","game":"Dota 2","file":"p26.png","id":26,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Burning White Grizzly","price":300,"tone":"blue","game":"Unturned","file":"p27.png","id":27,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Meta Tigrus Eaglefire","price":1500,"tone":"blue","game":"Unturned","file":"p28.png","id":28,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Helm of the Burning Nightmare","price":10,"tone":"blue","game":"Dota 2","file":"p29.png","id":29,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Radioactive Frostshot Crossbow","price":3500,"tone":"gold","game":"Unturned","file":"p30.png","id":30,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Bow of the Frostfangs","price":13,"tone":"blue","game":"Dota 2","file":"p31.png","id":31,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Blue Hoodie","price":10,"tone":"blue","game":"Rust","file":"p32.png","id":32,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Red Jacket","price":10,"tone":"red","game":"Rust","file":"p33.png","id":33,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Forest Camo Bandana","price":14,"tone":"green","game":"Rust","file":"p34.png","id":34,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Mythical Glitched Tommy Shirt","price":1000,"tone":"blue","game":"Unturned","file":"p35.png","id":35,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Wide Angle","price":24,"tone":"blue","game":"Dota 2","file":"p36.png","id":36,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Mythical Golden Butterflies Thug Jacket","price":1200,"tone":"blue","game":"Unturned","file":"p37.png","id":37,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Oni Magi - Weapon","price":14,"tone":"blue","game":"Dota 2","file":"p38.png","id":38,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Mythical Melting Sheriff Hat","price":300,"tone":"blue","game":"Unturned","file":"p39.png","id":39,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Victorious Fighting Scoundrel - Head","price":31,"tone":"blue","game":"Dota 2","file":"p40.png","id":40,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Mythical Electrostatic Divergent Scythe","price":3600,"tone":"gold","game":"Unturned","file":"p41.png","id":41,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Radioactive Comic Boom Bulldog","price":3500,"tone":"gold","game":"Unturned","file":"p42.png","id":42,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Mythical Bubbling Beachside Sneakers","price":650,"tone":"blue","game":"Unturned","file":"p43.png","id":43,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Radioactive Crimson Core Peacemaker","price":3500,"tone":"red","game":"Unturned","file":"p44.png","id":44,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Helm of the Mistral Fiend","price":10,"tone":"blue","game":"Dota 2","file":"p45.png","id":45,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Mythical Lucky Coins Tinkerer Goggles","price":400,"tone":"blue","game":"Unturned","file":"p46.png","id":46,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Green Jacket","price":10,"tone":"green","game":"Rust","file":"p47.png","id":47,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Bandana of the Bone Ruin Bandits","price":10,"tone":"blue","game":"Dota 2","file":"p48.png","id":48,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Forest Camo Pants","price":10,"tone":"blue","game":"Rust","file":"p49.png","id":49,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Mythical Burning Pink Comfy Sweater","price":1100,"tone":"blue","game":"Unturned","file":"p50.png","id":50,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Plush Pepe #1234","price":10000,"tone":"green","game":"Telegram","file":"p51.webp","id":51,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Durov’s Cap #1234","price":5600,"tone":"purple","game":"Telegram","file":"p52.webp","id":52,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Heart Locket #1234","price":7500,"tone":"gold","game":"Telegram","file":"p53.webp","id":53,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Eternal Rose #1234","price":680,"tone":"red","game":"Telegram","file":"p54.webp","id":54,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Diamond Ring #1234","price":550,"tone":"purple","game":"Telegram","file":"p55.webp","id":55,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Jelly Bunny #1234","price":850,"tone":"blue","game":"Telegram","file":"p56.webp","id":56,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Santa Hat #1234","price":395,"tone":"blue","game":"Telegram","file":"p57.webp","id":57,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Snoop Dogg #1234","price":1180,"tone":"blue","game":"Telegram","file":"p58.webp","id":58,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Toy Bear #1234","price":965,"tone":"purple","game":"Telegram","file":"p59.webp","id":59,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Vintage Cigar #1234","price":1440,"tone":"gold","game":"Telegram","file":"p60.webp","id":60,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Magic Potion #1234","price":1840,"tone":"gold","game":"Telegram","file":"p61.webp","id":61,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Astral Shard #1234","price":2600,"tone":"gold","game":"Telegram","file":"p62.webp","id":62,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Tempered Mask","price":16008,"tone":"gold","game":"Rust","file":"sef988945c09bcd.png","id":63,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Big Grin","price":93427,"tone":"gold","game":"Rust","file":"s90eec55081b42a.png","id":64,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Glowing Skull","price":11634,"tone":"gold","game":"Rust","file":"s80a887c1f53c94.png","id":65,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Alien Red","price":12583,"tone":"gold","game":"Rust","file":"s9f84fef862fc4e.png","id":66,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Fire jacket","price":48745,"tone":"gold","game":"Rust","file":"s12dec1e2e1503d.png","id":67,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Horror Bag","price":96451,"tone":"gold","game":"Rust","file":"s87b30c1eb7265a.png","id":68,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Neon Dragon Garage Door","price":39012,"tone":"gold","game":"Rust","file":"sd4b0bc6290d8a1.png","id":69,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Glory AK47","price":24819,"tone":"gold","game":"Rust","file":"sa14565da506fd3.png","id":70,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Tempered Mp5","price":47077,"tone":"gold","game":"Rust","file":"se080ce7ba7105f.png","id":71,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Dragon Rage Gloves","price":110,"tone":"gold","game":"Rust","file":"sa31b54364ab28b.png","id":72,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Forest Raiders Hoodie","price":1635,"tone":"gold","game":"Rust","file":"s18cbff057f4443.png","id":73,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Stainless Facemask","price":7698,"tone":"gold","game":"Rust","file":"s65b295ee828437.png","id":74,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Tempered AK47","price":887,"tone":"blue","game":"Rust","file":"s6d0fde50bc1e38.png","id":75,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Blackout Hoodie","price":1858,"tone":"green","game":"Rust","file":"s44fe864ce5862b.png","id":76,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Blackout Facemask","price":593,"tone":"purple","game":"Rust","file":"s63fd46c7979128.png","id":77,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Whiteout Facemask","price":1790,"tone":"red","game":"Rust","file":"s63595b6c357f8b.png","id":78,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Whiteout Hoodie","price":1647,"tone":"green","game":"Rust","file":"se2b1eab1afce9e.png","id":79,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Whiteout Chestplate","price":740,"tone":"green","game":"Rust","file":"s91add53f232273.png","id":80,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Frostbite","price":9258,"tone":"gold","game":"Rust","file":"sa068aa9b039521.png","id":81,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Banana Eoka","price":10948,"tone":"gold","game":"Rust","file":"s971136ea329370.png","id":82,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Tempered Chest Plate","price":64,"tone":"blue","game":"Rust","file":"s19ce6740c96195.png","id":83,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Legendary Gold Facemask","price":8362,"tone":"gold","game":"Rust","file":"s80486af77dc112.png","id":84,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Dragon Rage Chestplate","price":241,"tone":"green","game":"Rust","file":"sf2f35f46714970.png","id":85,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Creepy Clown Bandana","price":66510,"tone":"gold","game":"Rust","file":"s615f1459a5b25c.png","id":86,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Press Vest","price":2425,"tone":"gold","game":"Rust","file":"sa1533532f190a2.png","id":87,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Spooky Large Box","price":104,"tone":"green","game":"Rust","file":"sd59897941173b1.png","id":88,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Demonic Pistol","price":3825,"tone":"gold","game":"Rust","file":"s8ac8269fe8fba7.png","id":89,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Metalhunter Facemask","price":296,"tone":"red","game":"Rust","file":"s6d38f4da9962e4.png","id":90,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"No Mercy Hoodie","price":1674,"tone":"purple","game":"Rust","file":"s18e2c60ba6a3c7.png","id":91,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"No Mercy Facemask","price":1026,"tone":"green","game":"Rust","file":"s34b4a5e3d27eee.png","id":92,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Christmas Lights","price":12645,"tone":"gold","game":"Rust","file":"s8e01320d625092.png","id":93,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Gold Rock","price":12946,"tone":"gold","game":"Rust","file":"s05fed95ff2314c.png","id":94,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Alien Relic SMG","price":153000,"tone":"gold","game":"Rust","file":"s4e644eabab397b.png","id":95,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"8-BIT AR","price":65,"tone":"blue","game":"Rust","file":"s907229295ce4a5.png","id":96,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Tempered Bow","price":286,"tone":"red","game":"Rust","file":"sc3deb609ef73a4.png","id":97,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Tempered Python","price":212,"tone":"gold","game":"Rust","file":"s2e178746871946.png","id":98,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"High Quality Crate","price":199,"tone":"green","game":"Rust","file":"s75c5768510ac05.png","id":99,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"High Quality Bag","price":876,"tone":"purple","game":"Rust","file":"s1da5c10feec555.png","id":100,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Weapon Barrel","price":679,"tone":"red","game":"Rust","file":"sa6fd5d284b2264.png","id":101,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Santa Beard","price":157,"tone":"purple","game":"Rust","file":"s56fe7963ec122b.png","id":102,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Mummy Wraps","price":503,"tone":"green","game":"Rust","file":"s71cc21e7bd4860.png","id":103,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Whiteout Boots","price":212,"tone":"blue","game":"Rust","file":"sc153b4a3dc3963.png","id":104,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Skull","price":231,"tone":"gold","game":"Rust","file":"see2866428a3bdd.png","id":105,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Arctic Camo Poncho","price":404,"tone":"green","game":"Rust","file":"s3105710e476d34.png","id":106,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Dragon Rocket Launcher","price":346,"tone":"blue","game":"Rust","file":"s05812d5c08b60e.png","id":107,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Heat Seeker SAR","price":376,"tone":"green","game":"Rust","file":"s55257591dc7f16.png","id":108,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Thundergold Facemask","price":563,"tone":"red","game":"Rust","file":"sf663af0e163b10.png","id":109,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Silly Horse Mask","price":221,"tone":"purple","game":"Rust","file":"sbfa445da58c13b.png","id":110,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Tempered Thompson","price":144,"tone":"red","game":"Rust","file":"s9a84425a1acae7.png","id":111,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Temple Facemask","price":139,"tone":"red","game":"Rust","file":"s9c485495fb9244.png","id":112,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Hazma","price":190,"tone":"purple","game":"Rust","file":"s1dd46e2c4ac4e3.png","id":113,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Hazma Armored Door","price":186,"tone":"blue","game":"Rust","file":"s057cb4937d3218.png","id":114,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Snowman","price":133,"tone":"red","game":"Rust","file":"s5d101f6e3144bd.png","id":115,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Heat Seeker Mp5","price":438,"tone":"red","game":"Rust","file":"scdba36c7b7bcd3.png","id":116,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Chinese Lantern","price":176,"tone":"green","game":"Rust","file":"scdf09ddf1cbf77.png","id":117,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Mask of the Warboss","price":1,"tone":"gold","game":"Dota 2","file":"s2f94a96c51983b.png","id":118,"enabled":1,"grade":"Uncommon","source":"Dota 2 · items_game"},{"name":"Furious Nethergeist - Shoulder","price":1,"tone":"purple","game":"Dota 2","file":"s3896497d087477.png","id":119,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Tangled Tropics - Weapon","price":1,"tone":"red","game":"Dota 2","file":"s99ad8973dd7393.png","id":120,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Luminous Scarab Back","price":1,"tone":"green","game":"Dota 2","file":"s948469e559cae4.png","id":121,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Epaulets of Hell's Ambassador","price":1,"tone":"green","game":"Dota 2","file":"s71539a829c8e0f.png","id":122,"enabled":1,"grade":"Common","source":"Dota 2 · items_game"},{"name":"Oaths of the Beloved - Armor","price":1,"tone":"purple","game":"Dota 2","file":"s040d009407ab1d.png","id":123,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Oni Magi - Belt","price":12,"tone":"green","game":"Dota 2","file":"s42fb07cca366af.png","id":124,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"The Rose of Ristul - Shoulder","price":3,"tone":"gold","game":"Dota 2","file":"s42a655b161f67f.png","id":125,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Fury of the Thunderhawk - Arms","price":1,"tone":"green","game":"Dota 2","file":"s3ae0a5fa82ffba.png","id":126,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Eye of the Fateweaver Orb","price":1,"tone":"blue","game":"Dota 2","file":"s9ebf8372a77c5a.png","id":127,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Helm of the Crystal Path","price":1,"tone":"gold","game":"Dota 2","file":"sc18d99414e66d4.png","id":128,"enabled":1,"grade":"Uncommon","source":"Dota 2 · items_game"},{"name":"Luminous Scarab Head","price":1,"tone":"green","game":"Dota 2","file":"s275f8c694c161a.png","id":129,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Volcanic Sanctuary - Back","price":1,"tone":"blue","game":"Dota 2","file":"sb84ffdea9ecc3a.png","id":130,"enabled":1,"grade":"Common","source":"Dota 2 · items_game"},{"name":"Fury of the Thunderhawk - Head","price":1,"tone":"blue","game":"Dota 2","file":"se5d26c43e0fefd.png","id":131,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Fury of the Thunderhawk - Back","price":1,"tone":"blue","game":"Dota 2","file":"s2f00737e977c11.png","id":132,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Lineage Pauldron of the Ram's Head","price":1,"tone":"blue","game":"Dota 2","file":"s0130b536787649.png","id":133,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Melange of the Firelord - Head","price":1,"tone":"red","game":"Dota 2","file":"s31747c08c2ad84.png","id":134,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Hymn of the Pious Plague Hood","price":3,"tone":"gold","game":"Dota 2","file":"s129bff017d4394.png","id":135,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Surgical Precision Apron","price":2,"tone":"blue","game":"Dota 2","file":"s4c91b521bfc02a.png","id":136,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Pauldrons of the Mistral Fiend","price":1,"tone":"gold","game":"Dota 2","file":"sa0dde731e47760.png","id":137,"enabled":1,"grade":"Uncommon","source":"Dota 2 · items_game"},{"name":"King of Fools - Head","price":1,"tone":"green","game":"Dota 2","file":"s92f9fc80d401fa.png","id":138,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Cape of the Mistral Fiend","price":1,"tone":"green","game":"Dota 2","file":"sf73f2463caaeed.png","id":139,"enabled":1,"grade":"Common","source":"Dota 2 · items_game"},{"name":"Ol' Chopper's Grizzled Face","price":1,"tone":"red","game":"Dota 2","file":"sfbf46bd3c12684.png","id":140,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Crimson Agony","price":1,"tone":"red","game":"Dota 2","file":"s897f04ae246c87.png","id":141,"enabled":1,"grade":"Common","source":"Dota 2 · items_game"},{"name":"Distinguished Forgemaster - Weapon","price":1,"tone":"green","game":"Dota 2","file":"sdad3649a47b9e0.png","id":142,"enabled":1,"grade":"Common","source":"Dota 2 · items_game"},{"name":"Claws of Cicatrix Regalia","price":1,"tone":"gold","game":"Dota 2","file":"s348d9da3aa25b8.png","id":143,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Volcanic Sanctuary - Misc","price":1,"tone":"blue","game":"Dota 2","file":"sba4ee5669d1e94.png","id":144,"enabled":1,"grade":"Common","source":"Dota 2 · items_game"},{"name":"Lineage Blade of Broken Scale","price":3,"tone":"purple","game":"Dota 2","file":"sf47e2561b708f7.png","id":145,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Victorious Fighting Scoundrel - Armor","price":45,"tone":"purple","game":"Dota 2","file":"sfe266cb6831332.png","id":146,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Winter Lineage Eyes of the Abysm","price":4,"tone":"red","game":"Dota 2","file":"sa151271aaf52b1.png","id":147,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Melange of the Firelord - Weapon","price":1,"tone":"green","game":"Dota 2","file":"s76607d02380d76.png","id":148,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Luminous Scarab Tail","price":1,"tone":"gold","game":"Dota 2","file":"s198d0dd709af2e.png","id":149,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Winter Lineage Legs of the Abysm","price":1,"tone":"green","game":"Dota 2","file":"s21992ceff2fc0a.png","id":150,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Heinous Exultation - Belt","price":1,"tone":"blue","game":"Dota 2","file":"s7fdf869e81f239.png","id":151,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Horns of Blight","price":1,"tone":"blue","game":"Dota 2","file":"sb0a47c60a57503.png","id":152,"enabled":1,"grade":"Uncommon","source":"Dota 2 · items_game"},{"name":"Tangled Tropics - Armor","price":1,"tone":"purple","game":"Dota 2","file":"s16544ea8a0c87d.png","id":153,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Sky-High Warship Bomb","price":1,"tone":"red","game":"Dota 2","file":"s93892c5ecb93a9.png","id":154,"enabled":1,"grade":"Common","source":"Dota 2 · items_game"},{"name":"Oaths of the Beloved - Legs","price":1,"tone":"purple","game":"Dota 2","file":"sdd41f0b5497b54.png","id":155,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Oaths of the Beloved - Belt","price":1,"tone":"purple","game":"Dota 2","file":"s52314759e1ed09.png","id":156,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Eyes in the Endless Dark - Serpent Wards","price":1,"tone":"blue","game":"Dota 2","file":"s34bec6cb5a957b.png","id":157,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Oaths of the Beloved - Head","price":1,"tone":"blue","game":"Dota 2","file":"s0299a794fa6bda.png","id":158,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Melange of the Firelord - Shoulder","price":1,"tone":"red","game":"Dota 2","file":"s43642d3af23222.png","id":159,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Distinguished Forgemaster - Misc","price":1,"tone":"red","game":"Dota 2","file":"s6a014233a97001.png","id":160,"enabled":1,"grade":"Common","source":"Dota 2 · items_game"},{"name":"Distinguished Forgemaster - Forge","price":1,"tone":"green","game":"Dota 2","file":"sde77aba8d6bd8c.png","id":161,"enabled":1,"grade":"Common","source":"Dota 2 · items_game"},{"name":"Tangled Tropics - Shoulder","price":1,"tone":"gold","game":"Dota 2","file":"sc821118f09db49.png","id":162,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Pauldrons of the Northern Shore","price":8,"tone":"green","game":"Dota 2","file":"s26a3ad382a1ece.png","id":163,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Tangled Tropics - Head","price":1,"tone":"purple","game":"Dota 2","file":"sb7b2d8b04a1e32.png","id":164,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Jester King Shoulder","price":5,"tone":"blue","game":"Dota 2","file":"s4e0ffef4854f98.png","id":165,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Spitters of the Ferocious Toxicant","price":1,"tone":"gold","game":"Dota 2","file":"sa5fd9c097a2d04.png","id":166,"enabled":1,"grade":"Mythical","source":"Dota 2 · items_game"},{"name":"Eyes in the Endless Dark - Arms","price":1,"tone":"green","game":"Dota 2","file":"s71fc1cba11c4d8.png","id":167,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Spring Lineage Wake of the Stygian Maw","price":1,"tone":"red","game":"Dota 2","file":"sc3eed1321ecd40.png","id":168,"enabled":1,"grade":"Rare","source":"Dota 2 · items_game"},{"name":"Shell Shiv","price":1,"tone":"purple","game":"Dota 2","file":"s049678f4f97e95.png","id":169,"enabled":1,"grade":"Uncommon","source":"Dota 2 · items_game"},{"name":"Mythical Golden Confetti Classic Plaid Shirt","price":60,"tone":"green","game":"Unturned","file":"s7c6576146addb7.png","id":170,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Radioactive Phantox Teklowvka","price":2500,"tone":"gold","game":"Unturned","file":"s5f66a690c608a2.png","id":171,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Mythical Glitched Popstar Ponytails","price":750,"tone":"purple","game":"Unturned","file":"s7e2b144ca361f7.png","id":172,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Melting Hooded Hoodlum","price":1125,"tone":"green","game":"Unturned","file":"s987ec2c402e1c6.png","id":173,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Falling Icicles Mining Helmet","price":1500,"tone":"purple","game":"Unturned","file":"s04fe9f3f073976.png","id":174,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Crystal Shards Golf Bag","price":800,"tone":"gold","game":"Unturned","file":"sa2be7de9b035aa.png","id":175,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Aftermath Grizzly","price":32,"tone":"green","game":"Unturned","file":"s47d0cdf208b1ac.png","id":176,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Knitted Sweater Grizzly","price":35,"tone":"gold","game":"Unturned","file":"s3cce98cef35098.png","id":177,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Mythical Wealthy Runic Cape","price":525,"tone":"green","game":"Unturned","file":"s182057de273e52.png","id":178,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Soul Shattered Tank Hat","price":400,"tone":"green","game":"Unturned","file":"s923ba7d1d564f9.png","id":179,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Firefly Overloaded Grizzly","price":130,"tone":"gold","game":"Unturned","file":"s9f2caafec692c6.png","id":180,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Brass Reign Grizzly w- Killcounter","price":35,"tone":"green","game":"Unturned","file":"s48a4703b4b68c5.png","id":181,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Darkheart Grizzly","price":51,"tone":"green","game":"Unturned","file":"se164b8f6032ad0.png","id":182,"enabled":1,"grade":"Legendary","source":"Unturned · EconInfo"},{"name":"Cosmic Blue Grizzly","price":67,"tone":"green","game":"Unturned","file":"s4a29eb210ac6e8.png","id":183,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Radioactive Retro Sport Crossbow","price":3500,"tone":"gold","game":"Unturned","file":"s71633f806042d4.png","id":184,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Mythical Fire Dragon Lilytop","price":1000,"tone":"gold","game":"Unturned","file":"s3738b01e5aa723.png","id":185,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Buffed Blue Breacher Pants","price":1500,"tone":"purple","game":"Unturned","file":"s12b6d08cc6ba46.png","id":186,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Bubbling Bandito Mask","price":200,"tone":"purple","game":"Unturned","file":"s73e469e08d3646.png","id":187,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Energized Honeycomb Snayperskya w- Player Killcounter","price":262,"tone":"red","game":"Unturned","file":"s7343f901172f5e.png","id":188,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Thorny Roses Sky Commander Jacket","price":650,"tone":"gold","game":"Unturned","file":"s1dcbe62853e3ca.png","id":189,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Burning Timberline Shirt","price":700,"tone":"blue","game":"Unturned","file":"s156203c594f43b.png","id":190,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Radioactive DEC-STORM Peacemaker","price":3500,"tone":"gold","game":"Unturned","file":"sd9d5fb565d0b21.png","id":191,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Mythical Cosmic Obsidian Nightraider w- Killcounter","price":450,"tone":"blue","game":"Unturned","file":"s012da6b04c0e84.png","id":192,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Holiday Spirit Candycane Baseball Bat","price":53,"tone":"gold","game":"Unturned","file":"s394f4fc40625e1.png","id":193,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Melting Guitar Case","price":675,"tone":"green","game":"Unturned","file":"se8a3070758b17c.png","id":194,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Brass Reign Grizzly","price":35,"tone":"blue","game":"Unturned","file":"s84239eccd99dd4.png","id":195,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Mythical Bubbling Jacky Ekho","price":350,"tone":"gold","game":"Unturned","file":"sa1c411e5c5e5f5.png","id":196,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Musical Construction Cap","price":293,"tone":"gold","game":"Unturned","file":"s94d95b7a7dcef0.png","id":197,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Thorny Roses Soda Cap","price":1125,"tone":"gold","game":"Unturned","file":"s4a5fd76482dade.png","id":198,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Cryptic Runes Chopstick Ponytail","price":700,"tone":"purple","game":"Unturned","file":"s40db9cefabd3ac.png","id":199,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Glitched Study Specs","price":700,"tone":"purple","game":"Unturned","file":"se04e0690dba4f2.png","id":200,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Crimson Navigator Unkempt Ponytail","price":6375,"tone":"gold","game":"Unturned","file":"sec68cee5e09d27.png","id":201,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Bubbling Popstar Ponytails","price":650,"tone":"green","game":"Unturned","file":"s8cdc1b12a71181.png","id":202,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Blossoming Enforcer Gas Mask","price":750,"tone":"gold","game":"Unturned","file":"sda68dc64bd1f3e.png","id":203,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Wealthy Interplanetary Grizzly","price":200,"tone":"purple","game":"Unturned","file":"s9a23e3a61a98c5.png","id":204,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Thorny Roses Throttle Trousers","price":500,"tone":"red","game":"Unturned","file":"sf8a83d728144d0.png","id":205,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Radioactive Runic Canned Beans","price":1500,"tone":"green","game":"Unturned","file":"s229b569a29ee05.png","id":206,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Enchanted Puffy Vest","price":500,"tone":"gold","game":"Unturned","file":"s19c21bef9de0f3.png","id":207,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Mythical Musical Sporty Sneakers","price":600,"tone":"blue","game":"Unturned","file":"s6dc5cfd5b4a7ed.png","id":208,"enabled":1,"grade":"Mythical","source":"Unturned · EconInfo"},{"name":"Bamboo Pool Cue","price":35,"tone":"green","game":"Unturned","file":"s3681e970ee9a76.png","id":209,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Roman Soldier Cloak","price":35,"tone":"red","game":"Unturned","file":"s519778631119f8.png","id":210,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Beachside Sneakers","price":5,"tone":"green","game":"Unturned","file":"sc797fd50b92765.png","id":211,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"White Tuxedo Top","price":2,"tone":"green","game":"Unturned","file":"s67835e4e9ed222.png","id":212,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Green Checkered Pants","price":2,"tone":"green","game":"Unturned","file":"s1d8a592173f086.png","id":213,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Infernal Skull","price":45,"tone":"gold","game":"Unturned","file":"sca9775736b632b.png","id":214,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Sky Lantern Forestfall Shadowstalker","price":125,"tone":"green","game":"Unturned","file":"s1e1a76758d1df2.png","id":215,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Ornamental Augewehr","price":3,"tone":"red","game":"Unturned","file":"s54b38ad35b2169.png","id":216,"enabled":1,"grade":"Rare","source":"Unturned · EconInfo"},{"name":"Journalist T-Shirt","price":35,"tone":"blue","game":"Unturned","file":"sf50b9c1f1c71bf.png","id":217,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Swashbuckler Bottom","price":14,"tone":"red","game":"Unturned","file":"s4605a5e35a6fbc.png","id":218,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Constellation Heartbreaker","price":32,"tone":"green","game":"Unturned","file":"s2c925e751286e1.png","id":219,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Queen's Guard Top","price":8,"tone":"gold","game":"Unturned","file":"s9271efd11966e6.png","id":220,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Mime's Baguette","price":50,"tone":"gold","game":"Unturned","file":"sf643ca346fff6a.png","id":221,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Mexican Soccer Jersey","price":3,"tone":"gold","game":"Unturned","file":"sdfd3174956c5e7.png","id":222,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Blue Checkered Pants","price":2,"tone":"gold","game":"Unturned","file":"s173f0ea29d1fae.png","id":223,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"On-Off Switch","price":49,"tone":"green","game":"Unturned","file":"s8eb54b7f618c3d.png","id":224,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Arctic Devil's Bane","price":1,"tone":"green","game":"Unturned","file":"s7df216fa3f227f.png","id":225,"enabled":1,"grade":"Common","source":"Unturned · EconInfo"},{"name":"Green Augewehr","price":10,"tone":"purple","game":"Unturned","file":"saa1329ea2b0ef1.png","id":226,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Palm Letterman Jacket","price":55,"tone":"purple","game":"Unturned","file":"s1782db435365cc.png","id":227,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Lilytop","price":5,"tone":"blue","game":"Unturned","file":"se3853c4e9a1787.png","id":228,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Snow Sled","price":25,"tone":"purple","game":"Unturned","file":"s416a7d6a141450.png","id":229,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Plumeria","price":16,"tone":"purple","game":"Unturned","file":"s4603d7a80e6a83.png","id":230,"enabled":1,"grade":"Epic","source":"Unturned · EconInfo"},{"name":"Bounty-Hunter Hat","price":30,"tone":"gold","game":"Unturned","file":"se2281c04ccbddf.png","id":231,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Runic Shirt","price":3,"tone":"green","game":"Unturned","file":"se37f472020eadc.png","id":232,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Divine Duneman Gem Necklace","price":50,"tone":"green","game":"Unturned","file":"s8c1c33b76a8a84.png","id":233,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Decked Out Yellow Katana","price":300,"tone":"red","game":"Unturned","file":"s2a1d68cc60f35d.png","id":234,"enabled":1,"grade":"Mythical","source":"По названию эффекта Unturned"},{"name":"Red Split Tee","price":2,"tone":"red","game":"Unturned","file":"s1bf80a315b8170.png","id":235,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Traditional Carpat Cap","price":50,"tone":"purple","game":"Unturned","file":"s6606d3b19f621d.png","id":236,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Journalist Messenger Bag","price":46,"tone":"purple","game":"Unturned","file":"s6269cfaa9c8350.png","id":237,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Italian Jersey","price":1,"tone":"green","game":"Unturned","file":"sfcd50f6efb68a3.png","id":238,"enabled":1,"grade":"Common","source":"Unturned · EconInfo"},{"name":"Posh Hooligan's Cap","price":45,"tone":"red","game":"Unturned","file":"s6a96cdaeb42f6d.png","id":239,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Guan Yu's Pants","price":15,"tone":"purple","game":"Unturned","file":"se88017b7f0e57a.png","id":240,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"English Soccer Jersey","price":2,"tone":"green","game":"Unturned","file":"s160bc36e0d9602.png","id":241,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Cobweb Bluntforce","price":3,"tone":"purple","game":"Unturned","file":"sd2918e3888e252.png","id":242,"enabled":1,"grade":"Rare","source":"Unturned · EconInfo"},{"name":"Journalist Glasses","price":35,"tone":"red","game":"Unturned","file":"sdf70ce839552e9.png","id":243,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Mercenary Heavy Helmet","price":25,"tone":"blue","game":"Unturned","file":"s0ccbfd5082aafc.png","id":244,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Laptop Bag","price":45,"tone":"green","game":"Unturned","file":"s4c5c6da8bd32e5.png","id":245,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Strawberry Sweater","price":7,"tone":"green","game":"Unturned","file":"sebde38b5600599.png","id":246,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Corrosive Peacemaker","price":4,"tone":"purple","game":"Unturned","file":"sba5ddeef46ddc9.png","id":247,"enabled":1,"grade":"Rare","source":"Unturned · EconInfo"},{"name":"Vampire Hunter Top","price":8,"tone":"red","game":"Unturned","file":"scf54eed6b301f8.png","id":248,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Snow Globe","price":45,"tone":"green","game":"Unturned","file":"s189c3988087ffa.png","id":249,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Yellow Ski Pants","price":3,"tone":"blue","game":"Unturned","file":"s8bd733bfefa0b9.png","id":250,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Cottontail Ops Vest","price":15,"tone":"blue","game":"Unturned","file":"sdcf7c3c1ebb59a.png","id":251,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Divine Duneman Shirt","price":35,"tone":"purple","game":"Unturned","file":"s98cba20455736a.png","id":252,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Italian Soccer Jersey","price":3,"tone":"red","game":"Unturned","file":"s6634f8725991f6.png","id":253,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Green Crop Top","price":2,"tone":"purple","game":"Unturned","file":"sfb1f0cce2121ab.png","id":254,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Black Split Hoodie","price":2,"tone":"gold","game":"Unturned","file":"s0444d5501b8252.png","id":255,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"Aprix Stealth Bandit Pants","price":35,"tone":"purple","game":"Unturned","file":"sb4c7a595f4a67c.png","id":256,"enabled":1,"grade":"Premium","source":"Unturned · EconInfo"},{"name":"Penguin Shirt","price":2,"tone":"blue","game":"Unturned","file":"s3b1c8edabbde77.png","id":257,"enabled":1,"grade":"Uncommon","source":"Unturned · EconInfo"},{"name":"B-Day Candle #1234","price":6175,"tone":"gold","game":"Telegram","file":"se3ce4fbe394018.webp","id":258,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Berry Box #1234","price":6650,"tone":"gold","game":"Telegram","file":"sb830fbd62802c8.webp","id":259,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Big Year #1234","price":5741,"tone":"gold","game":"Telegram","file":"sd6dbb4d26564da.webp","id":260,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Bonded Ring #1234","price":1795,"tone":"blue","game":"Telegram","file":"sf420f687b13ce7.webp","id":261,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Bow Tie #1234","price":4752,"tone":"gold","game":"Telegram","file":"s3cb7e0d5efcba9.webp","id":262,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Bunny Muffin #1234","price":5102,"tone":"gold","game":"Telegram","file":"sd9b2802d660083.webp","id":263,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Candy Cane #1234","price":4497,"tone":"gold","game":"Telegram","file":"sc90d81ee12ebe5.webp","id":264,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Cookie Heart #1234","price":2787,"tone":"gold","game":"Telegram","file":"sbc9ae4aaa16799.webp","id":265,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Crystal Ball #1234","price":5406,"tone":"gold","game":"Telegram","file":"s9f0bb177565d67.webp","id":266,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Desk Calendar #1234","price":772,"tone":"red","game":"Telegram","file":"s052df186310769.webp","id":267,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Easter Egg #1234","price":4114,"tone":"gold","game":"Telegram","file":"scfecd9cc7b9286.webp","id":268,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Electric Skull #1234","price":402,"tone":"green","game":"Telegram","file":"s7fdfbd75620117.webp","id":269,"enabled":1,"grade":"Common","source":"Ранг AIR по исходной цене"},{"name":"Evil Eye #1234","price":2072,"tone":"purple","game":"Telegram","file":"s24030800e8f8e6.webp","id":270,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Flying Broom #1234","price":3613,"tone":"gold","game":"Telegram","file":"s742c2ce73f211a.webp","id":271,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Genie Lamp #1234","price":2700,"tone":"gold","game":"Telegram","file":"sc03b9db5630efb.webp","id":272,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Ginger Cookie #1234","price":599,"tone":"purple","game":"Telegram","file":"s0c7e26b80ad649.webp","id":273,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Heroic Helmet #1234","price":3879,"tone":"gold","game":"Telegram","file":"s3f3ebbb14541ea.webp","id":274,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Hex Pot #1234","price":5447,"tone":"gold","game":"Telegram","file":"sce9b9bb69adc47.webp","id":275,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Holiday Drink #1234","price":5058,"tone":"gold","game":"Telegram","file":"s9fa98c0f3150ca.webp","id":276,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Homemade Cake #1234","price":6328,"tone":"gold","game":"Telegram","file":"sa56cc737ee3770.webp","id":277,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Hypno Lollipop #1234","price":7133,"tone":"gold","game":"Telegram","file":"s9896b01ac5685e.webp","id":278,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Ion Gem #1234","price":6203,"tone":"gold","game":"Telegram","file":"s2324043ce88ca0.webp","id":279,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Kissed Frog #1234","price":6369,"tone":"gold","game":"Telegram","file":"s783ca5b91eb8b7.webp","id":280,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Light Sword #1234","price":4317,"tone":"gold","game":"Telegram","file":"sd60b65189ee155.webp","id":281,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Loot Bag #1234","price":5352,"tone":"gold","game":"Telegram","file":"s8f715e014fe8b1.webp","id":282,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Love Candle #1234","price":5477,"tone":"gold","game":"Telegram","file":"sbb5e5da2aaec27.webp","id":283,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Love Potion #1234","price":7320,"tone":"gold","game":"Telegram","file":"s76f1a2a6575b8c.webp","id":284,"enabled":1,"grade":"Legendary","source":"Ранг AIR по исходной цене"},{"name":"Lunar Snake #1234","price":1879,"tone":"green","game":"Telegram","file":"s5fb1df93dcf1b4.webp","id":285,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Mad Pumpkin #1234","price":2800,"tone":"gold","game":"Telegram","file":"sc9763c2ae87014.webp","id":286,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Mini Oscar #1234","price":4045,"tone":"gold","game":"Telegram","file":"s68328bd6e9ee2c.webp","id":287,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Nail Bracelet #1234","price":5149,"tone":"gold","game":"Telegram","file":"s71cd00ff76c22a.webp","id":288,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Neko Helmet #1234","price":2789,"tone":"gold","game":"Telegram","file":"s4a770ad4d06db8.webp","id":289,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Party Sparkler #1234","price":1591,"tone":"blue","game":"Telegram","file":"s196a3a5db3203e.webp","id":290,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Perfume Bottle #1234","price":5805,"tone":"gold","game":"Telegram","file":"s3166e7f92d87a1.webp","id":291,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Pet Snake #1234","price":1961,"tone":"green","game":"Telegram","file":"s164530c96d21e2.webp","id":292,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Precious Peach #1234","price":3569,"tone":"gold","game":"Telegram","file":"s875331bc1dc263.webp","id":293,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Restless Jar #1234","price":2937,"tone":"gold","game":"Telegram","file":"s18f89a20b866d9.webp","id":294,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Sakura Flower #1234","price":1954,"tone":"red","game":"Telegram","file":"s6e071535028e4c.webp","id":295,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Scared Cat #1234","price":5851,"tone":"gold","game":"Telegram","file":"s6b5f9b49512f36.webp","id":296,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Signet Ring #1234","price":6428,"tone":"gold","game":"Telegram","file":"s5bbd6ed2fd508b.webp","id":297,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Star Notepad #1234","price":1494,"tone":"purple","game":"Telegram","file":"sb0396986dac154.webp","id":298,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Swiss Watch #1234","price":3914,"tone":"gold","game":"Telegram","file":"s65e338b6f4459e.webp","id":299,"enabled":1,"grade":"Epic","source":"Ранг AIR по исходной цене"},{"name":"Top Hat #1234","price":3353,"tone":"gold","game":"Telegram","file":"s2198292e854421.webp","id":300,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"},{"name":"Trapped Heart #1234","price":725,"tone":"purple","game":"Telegram","file":"sdf8343b86f4917.webp","id":301,"enabled":1,"grade":"Uncommon","source":"Ранг AIR по исходной цене"},{"name":"Witch Hat #1234","price":2612,"tone":"gold","game":"Telegram","file":"s0f48e8df25ec7c.webp","id":302,"enabled":1,"grade":"Rare","source":"Ранг AIR по исходной цене"}],[2,3,6,10,17,8,55,5,9,11,27,19])
+
+
 
 
 
@@ -1540,14 +1771,34 @@ function activityForm(){
 function reportTable(headers,rows){
  return '<div class="reportWrap"><table class="report"><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(([label,...values])=>'<tr><th>'+label+'</th>'+values.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
 }
+let journalDays=30,journalRows=null,journalRequest=0
+async function showJournal(days){
+ const stamp=++journalRequest
+ journalDays=days;journalRows=null;render()
+ if(S.portable)return
+ try{
+  const {result}=await request('admin/statistics',{days})
+  if(stamp===journalRequest&&tab===7&&S.admin){journalRows=result;render()}
+ }catch(e){if(tab===7)toast(e.message)}
+}
 function overview(){
- const log=S.admin?.events||S.events,rows=settledStats(log)
+ const rows=S.portable?journalSummary(journalDays,Date.now(),S.archive||{},S.events):journalRows
+ const range=[[1,'Сегодня'],[7,'7 дней'],[30,'30 дней'],[0,'Всё время']]
+ const controls=`<div class="bookTools"><div>${range.map(([days,t])=>btn('period-'+days,t,days===journalDays?'selected':'')).join('')}</div>${btn('period-'+journalDays,'Обновить')}</div>`
+ if(!rows)return controls+'<p>Запрашиваем итоги журнала…</p>'
  const total={label:'Всего'}
  for(const key of ['staked','returned','rounds','profit'])total[key]=rows.reduce((n,r)=>n+r[key],0)
- return `<section class="box tuning"><h2>Завершённые раунды</h2><p>Последние ${log.length} событий журнала. Учитываем стоимость предметов на момент игры, кешбэк и выплату при выходе. Стартовые возвраты включены в выплаты. Ежедневные бонусы и незавершённые рейсы исключены.</p>
- ${reportTable(['Режим','Раунды','Оборот','Выплаты','Доход','Маржа'],[total,...rows].map(r=>[r.label,r.rounds,num(r.staked),num(r.returned),num(r.profit),r.staked?num(100*r.profit/r.staked)+'%':'—']))}</section>`
+ const fmt=n=>num(Number(n.toFixed(2)))
+ const fraction=(a,b)=>b?fmt(a/b*100)+'%':'—'
+ return `${controls}<section class="book"><div class="bookTitle"><h2>Завершённые раунды</h2><span>${S.portable?'Этот браузер':'Все игроки'} · дни по UTC</span></div>
+ <div class="bookLead">${[['Сыграно',num(total.rounds)],['Оборот',fmt(total.staked)],['Возврат игрокам',fraction(total.returned,total.staked)],['Игровой доход',fmt(total.profit)]].map(([label,v])=>`<div>${label}<strong>${v}</strong></div>`).join('')}</div>
+ <div class="bookSection"><h3>Доля оборота</h3>
+ ${rows.map(r=>`<div class="journalBar"><span>${r.label}</span><progress max="${total.staked||1}" value="${r.staked}"></progress><b>${fraction(r.staked,total.staked)}</b></div>`).join('')}
+ </div><div class="bookSection"><h3>Итоги по играм</h3>
+ ${reportTable(['Режим','Раунды','Ср. вход','Оборот','Выплаты','Доход','Маржа'],[...rows,total].map(r=>[r.label,num(r.rounds),r.rounds?fmt(r.staked/r.rounds):'—',fmt(r.staked),fmt(r.returned),fmt(r.profit),fraction(r.profit,r.staked)]))}
+ <p>${total.rounds?'В выплатах учтены скины по цене получения, кешбэк и защита новичков. Игровой доход показан до ежедневных бонусов, реферальных наград и расходов.':'За этот период нет завершённых раундов.'} ${S.portable?'В демо учитываются сохранённые события и накопленные итоги с момента обновления. Примеры из ленты исключены.':''}</p></div></section>`
 }
-let scenario={...baseline},lastModel=null
+let scenario={...forecastSample.scenario},lastModel=null,openParameters=false
 function scenarioForm(){
  const pickMode=(k,a,b)=>`<select name="${k}"><option value="1" ${scenario[k]?'selected':''}>${a}</option><option value="0" ${scenario[k]?'':'selected'}>${b}</option></select>`
  const titles={users:'Активность',deposit:'Баланс и вывод',upgrade:'Режимы',months:'Возвращаемость и срок',runs:'Расчёт'}
@@ -1556,9 +1807,17 @@ function scenarioForm(){
   if(titles[k])fields+=(fields?'</div>':'')+'<h3>'+titles[k]+'</h3><div class="fields">'
   fields+=`<label>${l}<input type="number" name="${k}" min="${min}" max="${max}" value="${scenario[k]}" required></label>`
  }
- return `<form class="box tuning" data-form="simulation"><h2>Монте-Карло · экономика по месяцам</h2>
+ const freshReport=lastModel?.rev===S.rules.rev?lastModel:null
+ const data=freshReport?.data||savedForecast(S.rules,scenario)
+ const body=freshReport?.html||(data?portfolioTable(data,scenario):'<p>Для этих параметров ещё нет прогноза. Нажмите «Рассчитать».</p>')
+ return `<form class="bookForm tuning" data-form="simulation">
+ <div class="bookTools"><div><button type="button" class="${scenario.retention===80&&!scenario.mixed?'selected':''}" data-a="exitcase">Возврат 80%</button><button type="button" class="${scenario.retention===100&&!scenario.mixed?'selected':''}" data-a="stablecase">Все остаются</button></div>
+ <div><button type="button" data-a="sheet" ${data?'':'disabled'}>Скачать CSV</button><button class="primary" type="submit">Рассчитать</button></div></div>
+ <div class="bookNote">${num(scenario.users)} на старте · ${scenario.days} дн. в месяц · ${scenario.rounds} раундов в день · вход ${num(scenario.stake)} · возврат ${scenario.retention}% · ${scenario.refill?'с заменой':'без замены'} · ${scenario.invited}% приглашены</div>
+ <details class="bookConfig" ${openParameters?'open':''}><summary>Параметры модели</summary>
+ <div class="box tuning">
  <p>Все суммы в виртуальных монетах. Взносы и выводы условные. В демо нет платежей. За каждые 24 часа доступно ${num(S.rules.daily)} мон. и ещё ${num(S.rules.extraDaily)} с шансом ${S.rules.extraChance}%. Суммы меняются в настройках. Новые игроки получают защиту первых трёх раундов один раз.</p>
- <div class="row"><button type="button" data-a="basecase">10 игровых дней</button><button type="button" data-a="maxcase">Максимум бонусов</button><button type="button" data-a="guestcase">Старт гостя</button><button type="button" data-a="orbitcase">Орбита · 2 000 прогонов</button><button type="button" data-a="exitcase">Уход · 100 игроков</button></div>
+ <div class="row"><button type="button" data-a="basecase">10 игровых дней</button><button type="button" data-a="maxcase">Максимум бонусов</button><button type="button" data-a="guestcase">Старт гостя</button><button type="button" data-a="orbitcase">Орбита · 2 000 прогонов</button></div>
  <div class="fields"><label>Состав игроков${pickMode('mixed','Разные профили','Одинаковый план')}</label><label>Доплата при получении${pickMode('full','Всегда максимум','По шансу из настроек')}</label><label>После ухода участника${pickMode('refill','Приходит новичок','Без замены')}</label></div>
  ${fields}</div>
  <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Бонус доступен все 30 дней, включая дни без игры. Для проверки максимальных расходов выберите «Всегда максимум» и 100% получений. При нехватке баланса участник довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня он выводит всё сверх заданного остатка.</p>
@@ -1566,8 +1825,8 @@ function scenarioForm(){
  <p>Предметы сразу продаются по номиналу. Цена цели расчётная. При одинаковом плане все выходят на выбранном участке и используют случайные схемы Пеленга.</p>
  <p>В смешанной модели 10% только получают бонус без взносов. Ещё 30% играют половину раундов с выходом не позже 4-го участка и схемой «Охват». 45% играют по плану со схемой «Баланс», 15% играют вдвое чаще со схемой «В точку». Профиль сохраняется на весь срок. Исход определяется правилами конкретного раунда.</p><p> После минимум 10 игр и смены дня при остатке меньше монеты модель списывает 50% чистого проигрыша за вычетом прошлых начислений. Учитываются все взносы и довнесения за вычетом выводов и остатка. Подарки не входят в базу. Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
  <p>Доля вернувшихся задаёт вероятность продолжить в следующем месяце. Ушедший выводит остаток с комиссией за счёт площадки. Баланс и использованная защита у остальных сохраняются. Лимит довнесений и постоянные расходы учитываются каждый месяц. Стоимость привлечения замены внесите в прочие расходы.</p>
- <button class="primary" type="submit">Рассчитать прогноз</button>
- <div id="monthReport" aria-live="polite">${lastModel?.rev===S.rules.rev?lastModel.html:''}</div></form>`
+ <button class="primary" type="submit">Применить и рассчитать</button></div></details>
+ <div id="monthReport" aria-live="polite">${body}</div></form>`
 }
 function outlook(rows,c,fmt){
  const final=rows.at(-1),first=rows[0]
@@ -1608,10 +1867,10 @@ function exitReport(rows,b,c,fmt){
  ${reportTable(['Ожидание','Вернулись после выплаты','Средняя переплата'],stress.map(r=>[r.days?r.days+' дн.':'Сразу',r.tooLate,fmt(r.excess)]))}
  <p>Сроки возврата заданы для примера. Они не измерялись на пользователях сайта.</p></details></section>`
 }
-function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budget,cohorts,recovery,closing},c){
+function monthReport({portfolio,timeline,summary:m,margin,lossPercent,positivePercent,budget,cohorts,recovery,closing},c){
  const fmt=v=>num(+v.toFixed(2))
  const cap=Math.max(0,Math.ceil(budget.p01)-1)
- return `${exitReport(recovery,closing,c,fmt)}${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
+ return `${portfolioTable(portfolio,c)}<details class="bookLegacy"><summary>Для сравнения · прежняя схема без общего лимита</summary><p>Здесь собраны контрольные сценарии. Они не входят в итог выше.</p>${exitReport(recovery,closing,c,fmt)}${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
  <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В нижнем 1% прогонов за первый месяц результат не превышал ${fmt(m.net.p01)} мон.</p>
  <p>В этой сравнительной модели вычтены мгновенные выплаты 50% без холда и бюджета. Настройки вкладки «Рефералы» здесь не применяются. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. Из них в среднем ${fmt(m.partnerAdjustment.avg)} мон. выплачено сверх текущей доли после перерасчёта. Эта разница остаётся расходом и повторно не вычитается. В демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
@@ -1623,13 +1882,15 @@ function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budg
  <p>Итог игрока учитывает все выводы, остаток и личные взносы. В результат площадки дополнительно входят её расходы.</p>
  ${reportTable(['За месяц','Среднее','5%','Медиана','95%'],Object.entries(indicators).map(([k,l])=>[l,...['avg','p05','median','p95'].map(p=>fmt(m[k][p]))]))}
  <p>Столбцы 5% и 95% показывают границы центральных 90% результатов. Границы считаются для каждой строки отдельно. Игрок в плюсе, если выводы и остаток превышают его взносы.</p>
- <p>В первом месяце результат = взносы − выводы − остатки − расходы. В остальных месяцах добавляется входящий остаток. Вывод при полном закрытии включает все остатки. В помесячном отчёте нет комиссии за гипотетическое закрытие. Она включена в отдельное сравнение при уходе. Это сценарий поведения, фактические показатели могут отличаться.</p>`
+ <p>В первом месяце результат = взносы − выводы − остатки − расходы. В остальных месяцах добавляется входящий остаток. Вывод при полном закрытии включает все остатки. В помесячном отчёте нет комиссии за гипотетическое закрытие. Она включена в отдельное сравнение при уходе. Это сценарий поведения, фактические показатели могут отличаться.</p></details>`
 }
 async function simulateMonth(form,b){
  const report=$('#monthReport'),submit=form.querySelector('[type=submit]')
  const c=Object.fromEntries(Object.entries(b).map(([k,v])=>[k,+v]))
  submit.disabled=true
- for(const input of form.querySelectorAll('input,select,button[type=button]'))input.disabled=true
+ for(const input of form.querySelectorAll('input,select,button'))input.disabled=true
+ const config=form.querySelector('.bookConfig')
+ if(config&&'open' in config)config.open=false
  lastModel=null
  try{
   const result=await monteCarlo(S.rules,c,async(done,runs)=>{
@@ -1639,10 +1900,21 @@ async function simulateMonth(form,b){
   })
   if(!form.isConnected||!submit.disabled)return
   scenario=c
-  lastModel={rev:S.rules.rev,html:monthReport(result,c)}
+  lastModel={rev:S.rules.rev,html:monthReport(result,c),data:result.portfolio}
+  openParameters=false
+  const panel=form.querySelector('.bookConfig')
+  if(panel&&'open' in panel){
+   panel.open=false
+   form.querySelector('[data-a=sheet]').disabled=false
+   form.querySelector('.bookNote').textContent=num(c.users)+' на старте · '+c.days+' дн. в месяц · '+c.rounds+' раундов в день · вход '+num(c.stake)+' · возврат '+c.retention+'% · '+(c.refill?'с заменой':'без замены')+' · '+c.invited+'% приглашены'
+   form.querySelectorAll('.bookTools button.selected').forEach(el=>el.classList.remove('selected'))
+  }
   report.innerHTML=lastModel.html
- }catch(e){report.textContent=e.message}
- finally{for(const input of form.querySelectorAll('input,select,button'))input.disabled=false}
+  }catch(e){report.textContent=e.message}
+ finally{
+  for(const input of form.querySelectorAll('input,select,button'))input.disabled=false
+  if(!lastModel&&form.isConnected)form.querySelector('[data-a=sheet]').disabled=true
+ }
 }
 function refAdmin(){return referralAdmin(S,num)}
 function demoAdmin(){
@@ -1953,9 +2225,16 @@ document.addEventListener('click',e=>{
    send('upgrade',{ids:selected,target,extra,last:S.events[0]?.id||0,odds:quote(base()+extra,item(target).price,S.rules).odds});break
   case 'daily':send('daily',{},'Бонус начислен');break
   case 'join':send('join',{period:n,ends:S.draws[n].ends},'Вы участвуете');break
-  case 'tab':tab=n;render();break
-  case 'basecase':case 'exitcase':case 'maxcase':case 'orbitcase':case 'guestcase':
-   scenario=a==='exitcase'?{...baseline,mixed:0,runs:2000}:a==='orbitcase'?{...baseline,orbitPct:100,months:1,runs:2000}:a==='maxcase'?{...baseline,full:1}:a==='guestcase'?{...baseline,gift:2500+S.starterValue,deposit:0,limit:0}:{...baseline}
+  case 'period':showJournal(n);break
+  case 'tab':tab=n;if(tab===(S.portable?1:7))showJournal(journalDays);else render();break
+  case 'sheet':{
+   const data=lastModel?.rev===S.rules.rev?lastModel.data:savedForecast(S.rules,scenario)
+   if(data)statementFile(data,scenario)
+   break
+  }
+  case 'stablecase':case 'basecase':case 'exitcase':case 'maxcase':case 'orbitcase':case 'guestcase':
+   openParameters=!['exitcase','stablecase'].includes(a)
+   scenario=a==='stablecase'?{...forecastSample.scenario,retention:100}:a==='exitcase'?{...forecastSample.scenario}:a==='orbitcase'?{...baseline,orbitPct:100,months:1,runs:2000}:a==='maxcase'?{...baseline,full:1}:a==='guestcase'?{...baseline,gift:2500+S.starterValue,deposit:0,limit:0}:{...baseline}
    lastModel=null;render();break
   case 'toggle':{const p=S.admin.codes[n];send('admin/code',{...p,enabled:!p.enabled});break}
   case 'logout':send('logout');break
@@ -1964,7 +2243,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{
  const x=e.target
  if(busy)return
- if(x.closest('[data-form=simulation]')){lastModel=null;$('#monthReport').textContent='Запустите расчёт для новых значений';return}
+ if(x.name==='chartRange')return
+ if(x.closest('[data-form=simulation]')){lastModel=null;$('[data-a=sheet]').disabled=true;$('.bookNote').textContent='Параметры изменены. Пересчитайте прогноз.';$('#monthReport').textContent='Запустите расчёт для новых значений';return}
  if(x.closest('[data-form=settings]'))forecast()
  if(x.id.startsWith('sim'))compute(S)
  if(['crewLoss','crewOut','crewAssets','crewPaid','crewProfit','crewUsed','crewOthers','crewDays'].includes(x.id)){

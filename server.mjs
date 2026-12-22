@@ -162,6 +162,20 @@ function action(path,b,id,now,admin) {
     case '/api/takeoff':case '/api/advance':case '/api/land':
       return flightService.handle(id,path.slice(5),b)
     case '/api/state':break
+    case '/api/admin/statistics':{
+     check([0,1,7,30].includes(b.days))
+     const from=b.days?(Math.floor(now/86400000)+1-b.days)*86400000:0
+     const groups=all(`SELECT CASE WHEN kind IN ('win','loss') THEN 0 WHEN kind='radar' THEN 2 ELSE 1 END mode,
+       count(*) rounds,sum(round(json_extract(details,'$.stake')*300)) staked,
+       sum(round((CASE kind WHEN 'win' THEN json_extract(details,'$.price')
+        WHEN 'loss' THEN json_extract(details,'$.cashback') ELSE json_extract(details,'$.payout') END
+        +coalesce(json_extract(details,'$.rebate'),0))*300)) returned
+      FROM events WHERE ts>=? AND kind IN ('win','loss','radar','crash','delivery') GROUP BY mode`,from)
+     return ['Апгрейд','Аирдроп','Пеленг'].map((label,i)=>{
+      const {staked,returned,rounds}=groups.find(r=>r.mode===i)||{staked:0,returned:0,rounds:0}
+      return {label,staked:staked/300,returned:returned/300,profit:(staked-returned)/300,rounds}
+     })
+    }
     case '/api/invite':social.join(id,b.code,now);break
     case '/api/commission':social.claim(id,now);break
     case '/api/profile':

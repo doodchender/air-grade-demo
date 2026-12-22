@@ -71,6 +71,7 @@ try{
  await api('admin/settings',{},403)
  await api('admin/activity',{},403)
  await api('admin/referrals',{},403)
+ await api('admin/statistics',{days:0},403)
  await api('login',{password:'wrong'},401)
  const [first,second]=s.inventory
  const target=0
@@ -230,6 +231,10 @@ try{
  const sold=await api('sell',{id:own.id,rev})
  assert.equal(sold.state.events[0].amount,own.price)
  assert.equal(sold.state.player.rounds,3)
+ await api('admin/statistics',{days:-1},400)
+ const ledger=(await api('admin/statistics',{days:0})).result
+ assert(ledger[2].rounds>0&&ledger[2].staked>=500)
+ for(const r of ledger)assert(Math.abs(r.staked-r.returned-r.profit)<1e-6)
  const defaults=settings.refPolicy
  assert.equal(defaults.holdDays,30)
  assert.equal(defaults.budgetPct,25)

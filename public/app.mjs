@@ -1,9 +1,11 @@
+import {forecastSample} from './forecast.mjs'
+import {savedForecast,portfolioTable,statementFile} from './statement.mjs'
 import {recoveryStress} from './recovery.mjs'
 import {localRounds,mixRounds} from './community.mjs'
 import {referralAdmin,referralView,inviteCode,updateCrewExample} from './referrals.mjs'
 import {isOrbit} from './economy.mjs'
 import {playerView,playerEditor,providerMark,providers} from './profile.mjs'
-import {scenarioFields,baseline,monteCarlo,indicators,activityAt,settledStats} from './operations.mjs'
+import {scenarioFields,baseline,monteCarlo,indicators,activityAt,journalSummary} from './operations.mjs'
 import {radarState,tune,radarView,updatePay,radarHelp,scan,calculator,compute} from './radar.mjs'
 import {mint,coin,instrument,spin} from './metal.mjs'
 import {sky} from './sky.mjs'
@@ -208,14 +210,34 @@ function activityForm(){
 function reportTable(headers,rows){
  return '<div class="reportWrap"><table class="report"><thead><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(([label,...values])=>'<tr><th>'+label+'</th>'+values.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
 }
+let journalDays=30,journalRows=null,journalRequest=0
+async function showJournal(days){
+ const stamp=++journalRequest
+ journalDays=days;journalRows=null;render()
+ if(S.portable)return
+ try{
+  const {result}=await request('admin/statistics',{days})
+  if(stamp===journalRequest&&tab===7&&S.admin){journalRows=result;render()}
+ }catch(e){if(tab===7)toast(e.message)}
+}
 function overview(){
- const log=S.admin?.events||S.events,rows=settledStats(log)
+ const rows=S.portable?journalSummary(journalDays,Date.now(),S.archive||{},S.events):journalRows
+ const range=[[1,'Сегодня'],[7,'7 дней'],[30,'30 дней'],[0,'Всё время']]
+ const controls=`<div class="bookTools"><div>${range.map(([days,t])=>btn('period-'+days,t,days===journalDays?'selected':'')).join('')}</div>${btn('period-'+journalDays,'Обновить')}</div>`
+ if(!rows)return controls+'<p>Запрашиваем итоги журнала…</p>'
  const total={label:'Всего'}
  for(const key of ['staked','returned','rounds','profit'])total[key]=rows.reduce((n,r)=>n+r[key],0)
- return `<section class="box tuning"><h2>Завершённые раунды</h2><p>Последние ${log.length} событий журнала. Учитываем стоимость предметов на момент игры, кешбэк и выплату при выходе. Стартовые возвраты включены в выплаты. Ежедневные бонусы и незавершённые рейсы исключены.</p>
- ${reportTable(['Режим','Раунды','Оборот','Выплаты','Доход','Маржа'],[total,...rows].map(r=>[r.label,r.rounds,num(r.staked),num(r.returned),num(r.profit),r.staked?num(100*r.profit/r.staked)+'%':'—']))}</section>`
+ const fmt=n=>num(Number(n.toFixed(2)))
+ const fraction=(a,b)=>b?fmt(a/b*100)+'%':'—'
+ return `${controls}<section class="book"><div class="bookTitle"><h2>Завершённые раунды</h2><span>${S.portable?'Этот браузер':'Все игроки'} · дни по UTC</span></div>
+ <div class="bookLead">${[['Сыграно',num(total.rounds)],['Оборот',fmt(total.staked)],['Возврат игрокам',fraction(total.returned,total.staked)],['Игровой доход',fmt(total.profit)]].map(([label,v])=>`<div>${label}<strong>${v}</strong></div>`).join('')}</div>
+ <div class="bookSection"><h3>Доля оборота</h3>
+ ${rows.map(r=>`<div class="journalBar"><span>${r.label}</span><progress max="${total.staked||1}" value="${r.staked}"></progress><b>${fraction(r.staked,total.staked)}</b></div>`).join('')}
+ </div><div class="bookSection"><h3>Итоги по играм</h3>
+ ${reportTable(['Режим','Раунды','Ср. вход','Оборот','Выплаты','Доход','Маржа'],[...rows,total].map(r=>[r.label,num(r.rounds),r.rounds?fmt(r.staked/r.rounds):'—',fmt(r.staked),fmt(r.returned),fmt(r.profit),fraction(r.profit,r.staked)]))}
+ <p>${total.rounds?'В выплатах учтены скины по цене получения, кешбэк и защита новичков. Игровой доход показан до ежедневных бонусов, реферальных наград и расходов.':'За этот период нет завершённых раундов.'} ${S.portable?'В демо учитываются сохранённые события и накопленные итоги с момента обновления. Примеры из ленты исключены.':''}</p></div></section>`
 }
-let scenario={...baseline},lastModel=null
+let scenario={...forecastSample.scenario},lastModel=null,openParameters=false
 function scenarioForm(){
  const pickMode=(k,a,b)=>`<select name="${k}"><option value="1" ${scenario[k]?'selected':''}>${a}</option><option value="0" ${scenario[k]?'':'selected'}>${b}</option></select>`
  const titles={users:'Активность',deposit:'Баланс и вывод',upgrade:'Режимы',months:'Возвращаемость и срок',runs:'Расчёт'}
@@ -224,9 +246,17 @@ function scenarioForm(){
   if(titles[k])fields+=(fields?'</div>':'')+'<h3>'+titles[k]+'</h3><div class="fields">'
   fields+=`<label>${l}<input type="number" name="${k}" min="${min}" max="${max}" value="${scenario[k]}" required></label>`
  }
- return `<form class="box tuning" data-form="simulation"><h2>Монте-Карло · экономика по месяцам</h2>
+ const freshReport=lastModel?.rev===S.rules.rev?lastModel:null
+ const data=freshReport?.data||savedForecast(S.rules,scenario)
+ const body=freshReport?.html||(data?portfolioTable(data,scenario):'<p>Для этих параметров ещё нет прогноза. Нажмите «Рассчитать».</p>')
+ return `<form class="bookForm tuning" data-form="simulation">
+ <div class="bookTools"><div><button type="button" class="${scenario.retention===80&&!scenario.mixed?'selected':''}" data-a="exitcase">Возврат 80%</button><button type="button" class="${scenario.retention===100&&!scenario.mixed?'selected':''}" data-a="stablecase">Все остаются</button></div>
+ <div><button type="button" data-a="sheet" ${data?'':'disabled'}>Скачать CSV</button><button class="primary" type="submit">Рассчитать</button></div></div>
+ <div class="bookNote">${num(scenario.users)} на старте · ${scenario.days} дн. в месяц · ${scenario.rounds} раундов в день · вход ${num(scenario.stake)} · возврат ${scenario.retention}% · ${scenario.refill?'с заменой':'без замены'} · ${scenario.invited}% приглашены</div>
+ <details class="bookConfig" ${openParameters?'open':''}><summary>Параметры модели</summary>
+ <div class="box tuning">
  <p>Все суммы в виртуальных монетах. Взносы и выводы условные. В демо нет платежей. За каждые 24 часа доступно ${num(S.rules.daily)} мон. и ещё ${num(S.rules.extraDaily)} с шансом ${S.rules.extraChance}%. Суммы меняются в настройках. Новые игроки получают защиту первых трёх раундов один раз.</p>
- <div class="row"><button type="button" data-a="basecase">10 игровых дней</button><button type="button" data-a="maxcase">Максимум бонусов</button><button type="button" data-a="guestcase">Старт гостя</button><button type="button" data-a="orbitcase">Орбита · 2 000 прогонов</button><button type="button" data-a="exitcase">Уход · 100 игроков</button></div>
+ <div class="row"><button type="button" data-a="basecase">10 игровых дней</button><button type="button" data-a="maxcase">Максимум бонусов</button><button type="button" data-a="guestcase">Старт гостя</button><button type="button" data-a="orbitcase">Орбита · 2 000 прогонов</button></div>
  <div class="fields"><label>Состав игроков${pickMode('mixed','Разные профили','Одинаковый план')}</label><label>Доплата при получении${pickMode('full','Всегда максимум','По шансу из настроек')}</label><label>После ухода участника${pickMode('refill','Приходит новичок','Без замены')}</label></div>
  ${fields}</div>
  <details><summary>Как играют участники</summary><p>Базовый сценарий предполагает платный первый взнос. Для гостей бесплатный старт равен 2 500 плюс стоимость 12 стартовых предметов при продаже. Бонус доступен все 30 дней, включая дни без игры. Для проверки максимальных расходов выберите «Всегда максимум» и 100% получений. При нехватке баланса участник довносит средства до лимита, затем пропускает оставшиеся раунды дня. В конце дня он выводит всё сверх заданного остатка.</p>
@@ -234,8 +264,8 @@ function scenarioForm(){
  <p>Предметы сразу продаются по номиналу. Цена цели расчётная. При одинаковом плане все выходят на выбранном участке и используют случайные схемы Пеленга.</p>
  <p>В смешанной модели 10% только получают бонус без взносов. Ещё 30% играют половину раундов с выходом не позже 4-го участка и схемой «Охват». 45% играют по плану со схемой «Баланс», 15% играют вдвое чаще со схемой «В точку». Профиль сохраняется на весь срок. Исход определяется правилами конкретного раунда.</p><p> После минимум 10 игр и смены дня при остатке меньше монеты модель списывает 50% чистого проигрыша за вычетом прошлых начислений. Учитываются все взносы и довнесения за вычетом выводов и остатка. Подарки не входят в базу. Промокоды и розыгрыши можно учесть в прочих расходах. Комиссию за вывод платит площадка. Зерно позволяет повторить прогноз и не влияет на игру.</p></details>
  <p>Доля вернувшихся задаёт вероятность продолжить в следующем месяце. Ушедший выводит остаток с комиссией за счёт площадки. Баланс и использованная защита у остальных сохраняются. Лимит довнесений и постоянные расходы учитываются каждый месяц. Стоимость привлечения замены внесите в прочие расходы.</p>
- <button class="primary" type="submit">Рассчитать прогноз</button>
- <div id="monthReport" aria-live="polite">${lastModel?.rev===S.rules.rev?lastModel.html:''}</div></form>`
+ <button class="primary" type="submit">Применить и рассчитать</button></div></details>
+ <div id="monthReport" aria-live="polite">${body}</div></form>`
 }
 function outlook(rows,c,fmt){
  const final=rows.at(-1),first=rows[0]
@@ -276,10 +306,10 @@ function exitReport(rows,b,c,fmt){
  ${reportTable(['Ожидание','Вернулись после выплаты','Средняя переплата'],stress.map(r=>[r.days?r.days+' дн.':'Сразу',r.tooLate,fmt(r.excess)]))}
  <p>Сроки возврата заданы для примера. Они не измерялись на пользователях сайта.</p></details></section>`
 }
-function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budget,cohorts,recovery,closing},c){
+function monthReport({portfolio,timeline,summary:m,margin,lossPercent,positivePercent,budget,cohorts,recovery,closing},c){
  const fmt=v=>num(+v.toFixed(2))
  const cap=Math.max(0,Math.ceil(budget.p01)-1)
- return `${exitReport(recovery,closing,c,fmt)}${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
+ return `${portfolioTable(portfolio,c)}<details class="bookLegacy"><summary>Для сравнения · прежняя схема без общего лимита</summary><p>Здесь собраны контрольные сценарии. Они не входят в итог выше.</p>${exitReport(recovery,closing,c,fmt)}${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
  <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В нижнем 1% прогонов за первый месяц результат не превышал ${fmt(m.net.p01)} мон.</p>
  <p>В этой сравнительной модели вычтены мгновенные выплаты 50% без холда и бюджета. Настройки вкладки «Рефералы» здесь не применяются. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. Из них в среднем ${fmt(m.partnerAdjustment.avg)} мон. выплачено сверх текущей доли после перерасчёта. Эта разница остаётся расходом и повторно не вычитается. В демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
@@ -291,13 +321,15 @@ function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budg
  <p>Итог игрока учитывает все выводы, остаток и личные взносы. В результат площадки дополнительно входят её расходы.</p>
  ${reportTable(['За месяц','Среднее','5%','Медиана','95%'],Object.entries(indicators).map(([k,l])=>[l,...['avg','p05','median','p95'].map(p=>fmt(m[k][p]))]))}
  <p>Столбцы 5% и 95% показывают границы центральных 90% результатов. Границы считаются для каждой строки отдельно. Игрок в плюсе, если выводы и остаток превышают его взносы.</p>
- <p>В первом месяце результат = взносы − выводы − остатки − расходы. В остальных месяцах добавляется входящий остаток. Вывод при полном закрытии включает все остатки. В помесячном отчёте нет комиссии за гипотетическое закрытие. Она включена в отдельное сравнение при уходе. Это сценарий поведения, фактические показатели могут отличаться.</p>`
+ <p>В первом месяце результат = взносы − выводы − остатки − расходы. В остальных месяцах добавляется входящий остаток. Вывод при полном закрытии включает все остатки. В помесячном отчёте нет комиссии за гипотетическое закрытие. Она включена в отдельное сравнение при уходе. Это сценарий поведения, фактические показатели могут отличаться.</p></details>`
 }
 async function simulateMonth(form,b){
  const report=$('#monthReport'),submit=form.querySelector('[type=submit]')
  const c=Object.fromEntries(Object.entries(b).map(([k,v])=>[k,+v]))
  submit.disabled=true
- for(const input of form.querySelectorAll('input,select,button[type=button]'))input.disabled=true
+ for(const input of form.querySelectorAll('input,select,button'))input.disabled=true
+ const config=form.querySelector('.bookConfig')
+ if(config&&'open' in config)config.open=false
  lastModel=null
  try{
   const result=await monteCarlo(S.rules,c,async(done,runs)=>{
@@ -307,10 +339,21 @@ async function simulateMonth(form,b){
   })
   if(!form.isConnected||!submit.disabled)return
   scenario=c
-  lastModel={rev:S.rules.rev,html:monthReport(result,c)}
+  lastModel={rev:S.rules.rev,html:monthReport(result,c),data:result.portfolio}
+  openParameters=false
+  const panel=form.querySelector('.bookConfig')
+  if(panel&&'open' in panel){
+   panel.open=false
+   form.querySelector('[data-a=sheet]').disabled=false
+   form.querySelector('.bookNote').textContent=num(c.users)+' на старте · '+c.days+' дн. в месяц · '+c.rounds+' раундов в день · вход '+num(c.stake)+' · возврат '+c.retention+'% · '+(c.refill?'с заменой':'без замены')+' · '+c.invited+'% приглашены'
+   form.querySelectorAll('.bookTools button.selected').forEach(el=>el.classList.remove('selected'))
+  }
   report.innerHTML=lastModel.html
- }catch(e){report.textContent=e.message}
- finally{for(const input of form.querySelectorAll('input,select,button'))input.disabled=false}
+  }catch(e){report.textContent=e.message}
+ finally{
+  for(const input of form.querySelectorAll('input,select,button'))input.disabled=false
+  if(!lastModel&&form.isConnected)form.querySelector('[data-a=sheet]').disabled=true
+ }
 }
 function refAdmin(){return referralAdmin(S,num)}
 function demoAdmin(){
@@ -638,9 +681,16 @@ document.addEventListener('click',e=>{
    send('upgrade',{ids:selected,target,extra,last:S.events[0]?.id||0,odds:quote(base()+extra,item(target).price,S.rules).odds});break
   case 'daily':send('daily',{},'Бонус начислен');break
   case 'join':send('join',{period:n,ends:S.draws[n].ends},'Вы участвуете');break
-  case 'tab':tab=n;render();break
-  case 'basecase':case 'exitcase':case 'maxcase':case 'orbitcase':case 'guestcase':
-   scenario=a==='exitcase'?{...baseline,mixed:0,runs:2000}:a==='orbitcase'?{...baseline,orbitPct:100,months:1,runs:2000}:a==='maxcase'?{...baseline,full:1}:a==='guestcase'?{...baseline,gift:2500+S.starterValue,deposit:0,limit:0}:{...baseline}
+  case 'period':showJournal(n);break
+  case 'tab':tab=n;if(tab===(S.portable?1:7))showJournal(journalDays);else render();break
+  case 'sheet':{
+   const data=lastModel?.rev===S.rules.rev?lastModel.data:savedForecast(S.rules,scenario)
+   if(data)statementFile(data,scenario)
+   break
+  }
+  case 'stablecase':case 'basecase':case 'exitcase':case 'maxcase':case 'orbitcase':case 'guestcase':
+   openParameters=!['exitcase','stablecase'].includes(a)
+   scenario=a==='stablecase'?{...forecastSample.scenario,retention:100}:a==='exitcase'?{...forecastSample.scenario}:a==='orbitcase'?{...baseline,orbitPct:100,months:1,runs:2000}:a==='maxcase'?{...baseline,full:1}:a==='guestcase'?{...baseline,gift:2500+S.starterValue,deposit:0,limit:0}:{...baseline}
    lastModel=null;render();break
   case 'toggle':{const p=S.admin.codes[n];send('admin/code',{...p,enabled:!p.enabled});break}
   case 'logout':send('logout');break
@@ -649,7 +699,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{
  const x=e.target
  if(busy)return
- if(x.closest('[data-form=simulation]')){lastModel=null;$('#monthReport').textContent='Запустите расчёт для новых значений';return}
+ if(x.name==='chartRange')return
+ if(x.closest('[data-form=simulation]')){lastModel=null;$('[data-a=sheet]').disabled=true;$('.bookNote').textContent='Параметры изменены. Пересчитайте прогноз.';$('#monthReport').textContent='Запустите расчёт для новых значений';return}
  if(x.closest('[data-form=settings]'))forecast()
  if(x.id.startsWith('sim'))compute(S)
  if(['crewLoss','crewOut','crewAssets','crewPaid','crewProfit','crewUsed','crewOthers','crewDays'].includes(x.id)){
