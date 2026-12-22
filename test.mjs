@@ -70,6 +70,7 @@ try{
  assert.equal((await transport(origin+'/data/admin.txt')).status,404)
  await api('admin/settings',{},403)
  await api('admin/activity',{},403)
+ await api('admin/referrals',{},403)
  await api('login',{password:'wrong'},401)
  const [first,second]=s.inventory
  const target=0
@@ -229,8 +230,23 @@ try{
  const sold=await api('sell',{id:own.id,rev})
  assert.equal(sold.state.events[0].amount,own.price)
  assert.equal(sold.state.player.rounds,3)
+ const defaults=settings.refPolicy
+ assert.equal(defaults.holdDays,30)
+ assert.equal(defaults.budgetPct,25)
+ const refPolicy={...defaults,expenses:4000,holdDays:40,budgetPct:21,delayHours:72}
+ await api('admin/referrals',{...refPolicy,rev,holdDays:0},400)
+ await api('admin/referrals',{...refPolicy,rev,budgetPct:101},400)
+ await api('admin/referrals',{...refPolicy,rev,delayHours:0},400)
+ const prior=rev
+ const saved=await api('admin/referrals',{...refPolicy,rev})
+ assert.equal(saved.state.admin.refReport.pending,true)
+ assert.deepEqual(saved.state.rules.refPolicy,refPolicy)
+ await api('admin/referrals',{...defaults,rev:prior},409)
+ assert.deepEqual((await api('admin/settings',{radar:93})).state.rules.refPolicy,refPolicy)
  const ownerLogin=await api('player-login',{password:readFileSync(dir+'/northfox.txt','utf8').trim()})
  assert.equal(ownerLogin.state.admin,undefined)
+ assert.equal(ownerLogin.state.rules.refPolicy.expenses,undefined)
+ assert.equal(ownerLogin.state.rules.refPolicy.holdDays,40)
  assert.equal(ownerLogin.state.player.rounds,2)
  const returned=await api('player-logout')
  assert.equal(returned.state.player.id,clean.state.player.id)

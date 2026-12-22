@@ -1,6 +1,6 @@
 import {recoveryStress} from './recovery.mjs'
 import {localRounds,mixRounds} from './community.mjs'
-import {referralView,inviteCode,updateCrewExample} from './referrals.mjs'
+import {referralAdmin,referralView,inviteCode,updateCrewExample} from './referrals.mjs'
 import {isOrbit} from './economy.mjs'
 import {playerView,playerEditor,providerMark,providers} from './profile.mjs'
 import {scenarioFields,baseline,monteCarlo,indicators,activityAt,settledStats} from './operations.mjs'
@@ -267,7 +267,7 @@ function exitReport(rows,b,c,fmt){
  return `<section class="exitStudy"><h2>Если игрок выиграл и ушёл</h2>
  <p>Отдельный расчёт за ${c.months} мес. В конце срока все оставшиеся игроки выводят баланс. Учитываем комиссию за этот вывод и все причитающиеся награды, даже если срок ожидания ещё не истёк.</p>
  ${reportTable(['Когда платим','Награды','Итог площадки','Риск убытка'],options.map(([label,fees,net,risk])=>[label,fmt(fees),fmt(net),fmt(risk)+'%']))}
- <p>«Сразу» означает выплату при первом выполнении условий. «Только при закрытии» исключает досрочную выплату. Бюджет ограничивает общую сумму наград долей положительного результата всей группы после расходов. При нехватке бюджета награды уменьшаются пропорционально. Это варианты для сравнения, действующие правила остаются прежними.</p>
+ <p>«Сразу» означает выплату при первом выполнении условий. «Только при закрытии» исключает досрочную выплату. Бюджет ограничивает общую сумму наград долей положительного результата всей группы после расходов. При нехватке бюджета награды уменьшаются пропорционально. Это сравнение фиксированных сценариев. Текущие параметры и расчёт бюджета находятся во вкладке «Рефералы».</p>
  <h3>Ожидание после последней операции</h3>
  ${reportTable(['Срок','Переплата','Вероятность переплаты','Профилей с переплатой','Итог площадки'],rows.map(r=>[r.days?r.days+' дн.':'Сразу',fmt(r.excess),fmt(r.any)+'%',fmt(r.affected),fmt(r.net)]))}
  <p>Переплата — часть уже выданных наград сверх окончательной доли. Считаем её один раз. Любая операция, в том числе получение бонуса, прерывает ожидание. Если бонус забирают ежедневно, в модели может не быть длинных перерывов с возвратом.</p>
@@ -282,7 +282,7 @@ function monthReport({timeline,summary:m,margin,lossPercent,positivePercent,budg
  return `${exitReport(recovery,closing,c,fmt)}${outlook(timeline,c,fmt)}<h2>Первый месяц · ${num(c.users)} профилей</h2>
  <div class="scoreline">${[['После затрат',m.net.avg],['Выводы',m.outgoing.avg],['Остатки',m.liability.avg]].map(([k,v])=>'<div>'+k+'<strong class="'+(v<0?'low':'')+'">'+fmt(v)+'</strong></div>').join('')}</div>
  <p>Маржа по сыгранным режимам ${num(+margin.toFixed(4))}%. Прибыльных месяцев ${fmt(positivePercent)}%, убыточных ${fmt(lossPercent)}%. В нижнем 1% прогонов за первый месяц результат не превышал ${fmt(m.net.p01)} мон.</p>
- <p>Реферальные выплаты уже вычтены. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. Из них в среднем ${fmt(m.partnerAdjustment.avg)} мон. выплачено сверх текущей доли после перерасчёта. Эта разница остаётся расходом и повторно не вычитается. В демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
+ <p>В этой сравнительной модели вычтены мгновенные выплаты 50% без холда и бюджета. Настройки вкладки «Рефералы» здесь не применяются. В среднем за месяц ${fmt(m.partnerCost.avg)} мон. Из них в среднем ${fmt(m.partnerAdjustment.avg)} мон. выплачено сверх текущей доли после перерасчёта. Эта разница остаётся расходом и повторно не вычитается. В демоверсии старт бесплатный. Для его оценки выберите «Старт гостя».</p>
  <h3>Бюджет на 30 дней</h3>
  <p class="${m.net.avg<=0?'low':''}">За первый месяц стартовая защита обходится в среднем в ${fmt(m.rebates.avg)} мон. при доле новичков ${c.newcomers}%. ${m.net.avg<=0?'В этом сценарии расходы в среднем превышают доход.':''}</p>
  <p>При максимуме ${num(budget.maxDaily)} мон. на человека в день общая сумма выдач ограничена ${num(budget.expense)} мон. за месяц для этой группы. Средняя точка безубыточности при ежедневной выдаче всем составляет ${fmt(budget.mean)} мон. на игрока в день.</p>
@@ -312,10 +312,11 @@ async function simulateMonth(form,b){
  }catch(e){report.textContent=e.message}
  finally{for(const input of form.querySelectorAll('input,select,button'))input.disabled=false}
 }
+function refAdmin(){return referralAdmin(S,num)}
 function demoAdmin(){
- const pages=[scenarioForm,overview,settingsForm,activityForm,calculator]
+ const pages=[scenarioForm,overview,settingsForm,activityForm,calculator,refAdmin]
  $('main').innerHTML=`<section class="page"><div><h1>Админ-панель</h1><p>Настройки и статистика этого браузера</p></div>
- <div class="tabs">${['Монте-Карло','Сводка','Настройки','Лента и онлайн','За раунд'].map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')}</div>${pages[tab]()}</section>`
+ <div class="tabs">${['Монте-Карло','Сводка','Настройки','Лента и онлайн','За раунд','Рефералы'].map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')}</div>${pages[tab]()}</section>`
  if(tab===2)forecast()
  if(tab===4)compute(S)
 }
@@ -456,7 +457,7 @@ function countdown(end){
  return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(n=>String(n).padStart(2,'0')).join(':')
 }
 function inviteLink(){
- return '<a class="inviteLink" href="/referrals">'+icon('crew')+'Пригласить друзей <b>50%</b></a>'
+ return '<a class="inviteLink" href="/referrals">'+icon('crew')+'Пригласить друзей <b>до '+S.rules.refPolicy.sharePct+'%</b></a>'
 }
 function bonuses(){
  const when=S.player.claimed+86400000
@@ -482,9 +483,9 @@ function admin(){
  <form class="row" data-form="balance" data-id="${u.id}"><select name="source" aria-label="Тип операции"><option value="balance">Корректировка / подарок</option><option value="topup">Тестовый взнос (+)</option></select><input type="number" name="delta" required placeholder="Сумма со знаком"><button>Изменить баланс</button></form>
  <form class="row" data-form="grant" data-id="${u.id}"><select name="item">${options}</select><button>Выдать скин</button></form></div>`).join(''),
  ()=>`<form class="box" data-form="promo"><label>Код<input required name="code" placeholder="AIR2026" pattern="[a-zA-Z0-9_\\-]{3,24}"></label><label>Сумма<input required name="amount" type="number" min="1"></label><label>Всего активаций<input required name="maxUses" type="number" min="1" max="100000" value="100"></label><button class="primary">Создать или обновить</button></form>${a.codes.map((p,i)=>`<div class="box row">${esc(p.code)} ${cost(p.amount)} · Активаций ${p.count} / ${p.maxUses}${btn('toggle-'+i,p.enabled?'Отключить':'Включить')}</div>`).join('')}`,
- ()=>events(a.events,true),calculator,scenarioForm,overview,activityForm]
+ ()=>events(a.events,true),calculator,scenarioForm,overview,activityForm,refAdmin]
  $('main').innerHTML=`<section class="page"><div class="row"><h1>Админ-панель</h1>${btn('logout','Выйти')}</div>
- <div class="tabs">${['Настройки','Каталог','Игроки','Промокоды','Журнал','За раунд','Монте-Карло','Сводка','Лента и онлайн'].map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')}</div>${pages[tab]()}</section>`;forecast();compute(S)
+ <div class="tabs">${['Настройки','Каталог','Игроки','Промокоды','Журнал','За раунд','Монте-Карло','Сводка','Лента и онлайн','Рефералы'].map((t,i)=>btn('tab-'+i,t,i===tab?'active':'')).join('')}</div>${pages[tab]()}</section>`;forecast();compute(S)
 }
 async function send(path,data={},message='Готово'){
  if(busy)return
@@ -582,7 +583,7 @@ document.addEventListener('click',e=>{
     else select()
     break
   }
-  case 'crewcase':updateCrewExample(n,cost,num);break
+  case 'crewcase':updateCrewExample(n,cost,num,S.rules.refPolicy);break
   case 'refreshref':send('state',{},'Расчёт обновлён');break
   case 'commission':send('commission',{},'Монеты зачислены');break
   case 'editplayer':modal('Изменить профиль',playerEditor(S,{esc,image}));break
@@ -651,8 +652,8 @@ document.addEventListener('input',e=>{
  if(x.closest('[data-form=simulation]')){lastModel=null;$('#monthReport').textContent='Запустите расчёт для новых значений';return}
  if(x.closest('[data-form=settings]'))forecast()
  if(x.id.startsWith('sim'))compute(S)
- if(['crewLoss','crewOut','crewAssets','crewPaid'].includes(x.id)){
-  updateCrewExample(null,cost,num)
+ if(['crewLoss','crewOut','crewAssets','crewPaid','crewProfit','crewUsed','crewOthers','crewDays'].includes(x.id)){
+  updateCrewExample(null,cost,num,S.rules.refPolicy)
   return
  }
  if(x.name==='signal'){radarState.stake=+x.value;updatePay(S,cost)}
@@ -690,6 +691,7 @@ document.addEventListener('submit',e=>{
  case 'invite':send('invite',{code:b.code.trim().toUpperCase()},'Приглашение принято');return
  case 'profile':send('profile',{name:b.name,avatar:+b.avatar,showName:!!b.showName},'Профиль обновлён');return
  case 'simulation':simulateMonth(form,b);return
+ case 'refpolicy':send('admin/referrals',Object.fromEntries(Object.entries(b).map(([k,v])=>[k,Number(v)])),'Правила сохранены');return
  case 'activity':send('admin/activity',{online:!!b.online,feed:!!b.feed,realOnly:!!b.realOnly,min:+b.min,max:+b.max,seconds:+b.seconds},'Настройки ленты сохранены');return
  case 'settings':{
   const nums=v=>v.trim().split(/\s+/).map(x=>Number(x.replace(',','.')))

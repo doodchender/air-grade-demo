@@ -144,3 +144,33 @@ form[data-form=balance] select,form[data-form=balance] input{flex:1 1 158px}
 .exitStudy summary{line-height:1.55;cursor:pointer;color:#ffc292}
 .exitStudy details p{margin-block:12px}
 .exitStudy .report th:first-child{text-align:left}
+
+.refPanel,.refBoard{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+.refBoard{border:1px solid #354c5c;border-radius:14px;background:#152633;margin-top:18px;padding:clamp(16px,2.1vw,30px);font-variant-numeric:tabular-nums}
+.refBoard .refHead,.refBoard .refActions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.refBoard .refActions{justify-content:flex-end}
+.refHead h2{font:800 26px Bender,Mont;margin:0}
+.refHead strong{color:#8de1cb;font-size:12px;letter-spacing:.03em}
+.refBoard h3{margin:0 0 12px;color:#cadde8;font:700 14px Mont,Arial}
+.refOverview{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px;align-items:center}
+.refBoard dl{margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 10px}
+.refBoard dt,.refBoard small,.refBoard p{color:#adc3d2;font-size:12px;line-height:1.55;margin:0}
+.refBoard dd{margin:5px 0 0;font:800 clamp(18px,1.6vw,24px)/1.2 Mont,Arial;overflow-wrap:anywhere}
+.refOverview dd{color:#f2f7fa}
+.refOverview dl>div:last-child dd,.refFund dl>div:last-child dd{color:#8ff0d4}
+.refTrend{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.refTrend div{display:grid;justify-items:center;gap:5px;font-size:12px}
+.refTrend small{font-size:11px}
+.refTrend meter{writing-mode:vertical-lr;direction:rtl;width:24px;height:58px;border:0;appearance:none;background:#213e4d;border-radius:4px;overflow:hidden}
+.refTrend meter::-webkit-meter-bar{background:#213e4d;border:none;border-radius:0}
+.refTrend meter::-webkit-meter-optimum-value{background:#76d8c0;border-radius:3px}
+.refTrend meter::-moz-meter-bar{background:#76d8c0}
+.refFund{padding-top:20px;border-top:1px solid #344e5f}
+.refFund dl{grid-template-columns:repeat(4,minmax(0,1fr))}
+.refFund progress{width:100%;height:9px;accent-color:#ffa866;margin:14px 0}
+.refPanel .tuning{margin:0;width:100%;max-width:none}
+.refPanel .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:16px}
+.refPanel .fields input{width:100%;min-width:0}
+.refPanel .fields label{display:grid;align-content:space-between;gap:8px;min-width:0}
+@media(max-width:850px){.refOverview{grid-template-columns:minmax(0,1fr)}.refOverview section{border-top:1px solid #334855;padding-top:18px}.refBoard dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:440px){.refTrend small{font-size:9px}.refHead h2{font-size:22px}.refBoard .refActions button{width:100%}.refBoard dt{font-size:11px}.refBoard dd{font-size:17px}}

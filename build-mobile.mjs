@@ -5,7 +5,7 @@ import {rarities} from './rarity.mjs'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 const read=f=>readFileSync(f,'utf8').replaceAll('\r','')
 const items=catalog.map(([name,price,tone,game,file],id)=>({name,price,tone,game,file,id,enabled:1,...rarities[id]}))
-const files=['public/math','public/community','public/referrals','public/economy','public/recovery','public/operations','public/profile','public/sky','public/metal','public/check','public/radar','portable']
+const files=['public/math','public/community','public/partners','public/referrals','public/economy','public/recovery','public/operations','public/profile','public/sky','public/metal','public/check','public/radar','portable']
 const flatten=src=>src.replace(/^import .*$/gm,'').replace(/^export /gm,'')
 const modules=files.map(f=>flatten(read(f+'.mjs'))).join('\n')
 const app=flatten(read('public/app.mjs'))

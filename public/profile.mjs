@@ -76,6 +76,6 @@ export function playerView(s,ui,view,game){
   return `<button class="provider" data-a="connect-${k}" ${ready?'':'disabled'}>${providerMark(k)}${label}<span>${linked?'Подключён':ready?(auth.signedIn?'Привязать':'Войти')+' ↗':s.portable?'Только на сервере':'Не настроен'}</span></button>`
  }).join('')}
  ${s.portable?'':auth.signedIn?btn('playerout','Выйти из аккаунта','leaveAccount'):'<details><summary>Вход NorthFox</summary><form data-form="player-login"><label>Пароль<input type="password" name="password" autocomplete="current-password" required></label><button>Войти</button></form></details>'}
- <a class="inviteLink" href="${route}referrals">${icon('crew',20)}Пригласить друзей <b>50%</b></a>
+ <a class="inviteLink" href="${route}referrals">${icon('crew',20)}Пригласить друзей <b>до ${s.rules.refPolicy?.sharePct??50}%</b></a>
  <a class="passAdmin" href="${route}admin">${icon('shield',17)}${s.portable?'Демо-админка':'Админ-панель'}</a></section></div></section>`
 }

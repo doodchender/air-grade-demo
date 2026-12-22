@@ -1,3 +1,4 @@
+import {refDefaults,validateRefPolicy} from './public/partners.mjs'
 import {community} from './community.mjs'
 import {initialCoins} from './public/community.mjs'
 import {publicOrigin,createLogins} from './auth.mjs'
@@ -85,7 +86,7 @@ const isAccount=id=>id===1||!!one('SELECT 1 FROM identities WHERE owner=?',id)
 const token=()=>randomBytes(24).toString('hex')
 const rules=()=>{
  const {extras,...row}=one('SELECT * FROM settings')
- return {activity:activityDefaults,radar:93,...row,...JSON.parse(extras)}
+ return {refPolicy:refDefaults,activity:activityDefaults,radar:93,...row,...JSON.parse(extras)}
 }
 const inventory=id=>all('SELECT inventory.id,item,issue_price AS price FROM inventory WHERE owner=? ORDER BY inventory.id',id)
 const add=(id,item)=>run('INSERT INTO inventory(owner,item,issue_price) SELECT ?,id,price FROM items WHERE id=?',id,item).lastInsertRowid
@@ -111,7 +112,7 @@ function credit(id,delta,kind,details) {
 }
 const fair=fairness({db,run,one,check})
 const flightService=flights({db,fair,rules,one,run,check,credit,integer,reserve})
-const social=community({db,run,one,all,check,isAccount,credit})
+const social=community({db,run,one,all,check,isAccount,credit,getPolicy:()=>rules().refPolicy})
 function settle(now) {
   for(const {period,ends} of all('SELECT DISTINCT period,ends FROM draws WHERE ends<=?',now)){
     const entries=all('SELECT owner FROM draws WHERE period=? AND ends=?',period,ends)
@@ -142,14 +143,15 @@ function snapshot(id,admin,now,knownRev) {
   state.referral=social.summary(id,now)
   state.live=social.stream(id,now,config.activity)
   state.auth={available:logins.available,linked:all('SELECT provider FROM identities WHERE owner=?',id).map(x=>x.provider),signedIn:isAccount(id)}
-  if(admin)state.admin={players:all('SELECT id,name,balance,(SELECT coalesce(max(id),0) FROM events WHERE owner=players.id) last,(SELECT COUNT(*) FROM inventory WHERE owner=players.id) count FROM players ORDER BY id DESC'),events:history(''),codes:all('SELECT code,amount,enabled,max_uses AS maxUses,(SELECT COUNT(*) FROM used WHERE used.code=codes.code) count FROM codes')}
+  if(!admin){const {expenses,...visible}=config.refPolicy;config.refPolicy=visible}
+  if(admin)state.admin={refReport:social.report(now),players:all('SELECT id,name,balance,(SELECT coalesce(max(id),0) FROM events WHERE owner=players.id) last,(SELECT COUNT(*) FROM inventory WHERE owner=players.id) count FROM players ORDER BY id DESC'),events:history(''),codes:all('SELECT code,amount,enabled,max_uses AS maxUses,(SELECT COUNT(*) FROM used WHERE used.code=codes.code) count FROM codes')}
   return state
 }
 function action(path,b,id,now,admin) {
   const s=rules()
   if(path==='/api/takeoff'||path==='/api/upgrade')checkPayouts(s,check,path.slice(5))
   if(path.startsWith('/api/admin/')) check(admin,'Войдите в панель',403)
-  if(['/api/daily','/api/radar','/api/takeoff','/api/buy','/api/upgrade','/api/sell','/api/admin/item','/api/admin/settings','/api/admin/activity'].includes(path))
+  if(['/api/daily','/api/radar','/api/takeoff','/api/buy','/api/upgrade','/api/sell','/api/admin/item','/api/admin/settings','/api/admin/activity','/api/admin/referrals'].includes(path))
     check(b.rev===s.rev,'Настройки или цены изменились. Проверьте новый расчёт.',409)
   if(['/api/buy','/api/upgrade'].includes(path))check(b.last===latest(id),'Баланс изменился, проверьте сумму',409)
   if(['/api/admin/grant','/api/admin/balance'].includes(path)){
@@ -242,6 +244,12 @@ function action(path,b,id,now,admin) {
       credit(id,promo.amount,'code',{code})
       break
     }
+    case '/api/admin/referrals':{
+      const refPolicy=validateRefPolicy(b,check)
+      run("UPDATE settings SET extras=json_set(extras,'$.refPolicy',json(?)),rev=rev+1",JSON.stringify(refPolicy))
+      log(id,'settings',0,{refPolicy})
+      break
+    }
     case '/api/admin/activity':{
       const activity=validateActivity(b,check)
       run("UPDATE settings SET extras=json_set(extras,'$.activity',json(?)),rev=rev+1",JSON.stringify(activity))
@@ -250,7 +258,7 @@ function action(path,b,id,now,admin) {
     }
     case '/api/admin/settings':
       {
-       const extras={...validateSettings(b,check),activity:s.activity}
+       const extras={...validateSettings(b,check),activity:s.activity,refPolicy:s.refPolicy}
        run('UPDATE settings SET cap=?,rate=?,daily=?,extras=?,rev=rev+1',b.cap,b.rate,b.daily,JSON.stringify(extras))
        log(id,'settings',0,{cap:b.cap,rate:b.rate,daily:b.daily,...extras})
       }
@@ -421,6 +429,7 @@ export async function handleRequest(req,res){
       set('airplayer',key,31536000)
     }
     if((b.activePlayer!==undefined||['/api/profile','/api/pin','/api/invite','/api/commission'].includes(endpoint))&&endpoint!=='/api/state')check(b.activePlayer===id,'Профиль изменился',409)
+    social.close(now)
     settle(now)
     const result=action(endpoint,b,id,now,admin)
     const state=snapshot(id,admin,now,b.catalogRev)

@@ -1,10 +1,11 @@
+import {refDefaults,validateRefPolicy} from './public/partners.mjs'
 import {upgradeBonus,checkPayouts,dailyDefaults,validateSettings,activityDefaults,validateActivity} from './public/operations.mjs'
 // Standalone browser simulator. No remote requests, credentials or real wallet.
 import {withWelcome,dailyPrize,quote,upgradeResult,addCoins,message,sample,cargo,sum,failure,rates,weights} from './public/math.mjs'
 import {echo,validArray} from './public/economy.mjs'
 export function demoStore(storage,items,starter){
  const key='air-portable-v1'
- const defaults={activity:activityDefaults,cap:80,rate:94,cashback:2,radar:93,rates,weights,...dailyDefaults,rev:1,chances:[10,25,50,75,80],multipliers:[1.5,2,3,5,10]}
+ const defaults={refPolicy:refDefaults,activity:activityDefaults,cap:80,rate:94,cashback:2,radar:93,rates,weights,...dailyDefaults,rev:1,chances:[10,25,50,75,80],multipliers:[1.5,2,3,5,10]}
  const hex=b=>Array.from(b,v=>v.toString(16).padStart(2,'0')).join('')
  const encode=t=>new TextEncoder().encode(t)
  const create=()=>({player:{id:1,name:'NorthFox',balance:100000,claimed:0,rounds:0,avatar:11,pin:null},inventory:starter.map((item,id)=>({id:id+1,item,price:items[item].price})),events:[],next:starter.length+1,serial:1,flight:null})
@@ -60,8 +61,8 @@ export function demoStore(storage,items,starter){
   if(path==='takeoff'||path==='upgrade')checkPayouts(options,check,path)
   switch(path){
    case 'state':break
-   case 'admin/settings':case 'admin/activity':{
-    const patch=path==='admin/settings'?{...validateSettings(b,check),cap:b.cap,rate:b.rate,daily:b.daily}:{activity:validateActivity(b,check)}
+   case 'admin/settings':case 'admin/activity':case 'admin/referrals':{
+    const patch=path==='admin/referrals'?{refPolicy:validateRefPolicy(b,check)}:path==='admin/settings'?{...validateSettings(b,check),cap:b.cap,rate:b.rate,daily:b.daily}:{activity:validateActivity(b,check)}
     u.options=options={...options,...patch,rev:options.rev+1}
     record(0,'settings',patch);break
    }
